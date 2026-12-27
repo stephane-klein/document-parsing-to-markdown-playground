@@ -46,6 +46,25 @@ git-ignored `fnox.local.toml`, copied from `fnox.local.stephane.toml` by
 `mise run setup-fnox`. Other developers can copy `fnox.local.stephane.toml` to
 `fnox.local.toml` and adapt the provider paths.
 
+## LLM Cost Estimation
+
+`mise run marker-llm` estimates the list price of its LLM calls from public
+price catalogs. The catalogs come from models.dev and LiteLLM.
+
+Refresh the cached catalogs before a run:
+
+```sh
+mise run pricing-cache
+```
+
+The task downloads `models-dev.json` and `litellm.json` into `.cache/pricing/`.
+The cache expires after 24 hours. During conversion, `marker-llm` refreshes a
+stale cache automatically and falls back to the old cache when the network is
+unavailable.
+
+The estimate appears in the progress output as `~$0.000396`. It is also stored
+in the `*_llm_quotes.json` run record, per call and as a total.
+
 ## Status
 
 The project has not started yet. This first commit only states the goal.

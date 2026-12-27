@@ -6,11 +6,14 @@ import re
 import sys
 import time
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from marker.processors import BaseProcessor
 from marker.schema import BlockTypes
 from marker.schema.document import Document
+
+from model_pricing import estimate_cost, load_pricing
 
 PROMPT_VERSION = "marker-llm-quotes-v1"
 DEFAULT_ENDPOINT = "https://opencode.ai/zen/go/v1/chat/completions"
@@ -108,8 +111,18 @@ def _page_span(blocks, start, end):
 def _usage_summary(usage):
     if not isinstance(usage, dict):
         return {}
+    summary = {}
     keys = ("prompt_tokens", "completion_tokens", "total_tokens", "cost")
-    return {key: usage[key] for key in keys if key in usage}
+    for key in keys:
+        if key in usage:
+            summary[key] = usage[key]
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        summary["prompt_tokens_details"] = details
+    opencode = usage.get("opencode")
+    if isinstance(opencode, dict):
+        summary["opencode"] = opencode
+    return summary
 
 
 def _format_tokens(usage):
@@ -183,7 +196,7 @@ def _call_llm(window, model, endpoint):
     )
 
 
-def _resolve_include(window, model, endpoint, on_miss=None):
+def _resolve_include(window, model, endpoint, on_miss=None, price_for_call=None):
     cache_input = {
         "model": model,
         "prompt_version": PROMPT_VERSION,
@@ -194,17 +207,54 @@ def _resolve_include(window, model, endpoint, on_miss=None):
     ).hexdigest()
     cache_file = CACHE_DIR / f"{cache_key}.json"
 
-    if cache_file.exists():
+    no_cache = os.environ.get("MARKER_LLM_NO_CACHE") == "1"
+    if not no_cache and cache_file.exists():
         cached = json.loads(cache_file.read_text(encoding="utf-8"))
+        if price_for_call is not None and (
+            "estimated_cost_usd" not in cached or "pricing" not in cached
+        ):
+            called_at = datetime.fromtimestamp(
+                cache_file.stat().st_mtime, tz=timezone.utc
+            )
+            price = price_for_call(called_at)
+            pricing_info = price.to_dict() if price is not None else None
+            estimated_cost = None
+            if price is not None:
+                cost = estimate_cost(price, cached.get("usage", {}))
+                if cost is not None:
+                    estimated_cost = round(cost, 6)
+            cached["estimated_cost_usd"] = estimated_cost
+            cached["pricing"] = pricing_info
+            cache_file.write_text(
+                json.dumps(cached, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
         result = {
             "include": cached["response"]["include"],
             "reason": cached["response"].get("reason", ""),
         }
-        return result, cache_key, True, cached.get("usage", {})
+        return (
+            result,
+            cache_key,
+            True,
+            cached.get("usage", {}),
+            cached.get("estimated_cost_usd"),
+            cached.get("pricing"),
+        )
 
     if on_miss is not None:
         on_miss()
+    called_at = datetime.now(timezone.utc)
     result, usage = _call_llm(window, model, endpoint)
+    estimated_cost = None
+    pricing_info = None
+    if price_for_call is not None:
+        price = price_for_call(called_at)
+        if price is not None:
+            pricing_info = price.to_dict()
+            cost = estimate_cost(price, usage)
+            if cost is not None:
+                estimated_cost = round(cost, 6)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(
         json.dumps(
@@ -214,13 +264,15 @@ def _resolve_include(window, model, endpoint, on_miss=None):
                 "window": window,
                 "response": result,
                 "usage": usage,
+                "estimated_cost_usd": estimated_cost,
+                "pricing": pricing_info,
             },
             ensure_ascii=False,
             indent=2,
         ),
         encoding="utf-8",
     )
-    return result, cache_key, False, usage
+    return result, cache_key, False, usage, estimated_cost, pricing_info
 
 
 def contextualize_quotes(document):
@@ -247,6 +299,28 @@ def contextualize_quotes(document):
 
     _progress(f"{len(zones)} quote zone(s) found")
 
+    pricing = None
+    pricing_loaded = False
+    model_price_warned = False
+
+    def price_for_call(called_at):
+        nonlocal pricing, pricing_loaded, model_price_warned
+        if not pricing_loaded:
+            pricing = load_pricing(
+                endpoint,
+                warn=lambda message: _progress(
+                    f"pricing unavailable: {message}"
+                ),
+            )
+            pricing_loaded = True
+        if pricing is None:
+            return None
+        price = pricing.price_at(model, called_at)
+        if price is None and not model_price_warned:
+            _progress(f"pricing: no price found for model {model}")
+            model_price_warned = True
+        return price
+
     for zone_no, (start, end) in enumerate(zones, 1):
         window = _window_for_zone(blocks, start, end)
         pages = _page_span(blocks, start, end)
@@ -270,8 +344,19 @@ def contextualize_quotes(document):
             )
 
         try:
-            result, cache_key, cached, usage = _resolve_include(
-                window, model, endpoint, on_miss=on_miss
+            (
+                result,
+                cache_key,
+                cached,
+                usage,
+                estimated_cost,
+                pricing_info,
+            ) = _resolve_include(
+                window,
+                model,
+                endpoint,
+                on_miss=on_miss,
+                price_for_call=price_for_call,
             )
         except Exception as error:
             _progress(
@@ -301,8 +386,14 @@ def contextualize_quotes(document):
             else "no block included"
         )
         tokens = _format_tokens(usage)
-        cost = usage.get("cost")
-        cost_text = f", ${cost}" if isinstance(cost, (int, float)) and cost else ""
+        cost_text = ""
+        if not cached:
+            if estimated_cost is not None:
+                cost_text = f", ~${estimated_cost:.6f}"
+            else:
+                cost = usage.get("cost")
+                if isinstance(cost, (int, float)) and cost:
+                    cost_text = f", ${cost}"
         if cached:
             _progress(
                 f"zone {zone_no}/{len(zones)} (page(s) {pages}): cache hit, {action} ({elapsed:.2f}s, no API tokens)"
@@ -315,6 +406,13 @@ def contextualize_quotes(document):
                 f"({elapsed:.2f}s{tokens_text}{cost_text})"
             )
 
+        if cached:
+            recorded_cost = 0.0
+            recorded_price = None
+        else:
+            recorded_cost = estimated_cost
+            recorded_price = pricing_info
+
         RUN_RECORD["calls"].append(
             {
                 "cache_key": cache_key,
@@ -325,6 +423,8 @@ def contextualize_quotes(document):
                 "include": selected,
                 "dropped": dropped,
                 "reason": result["reason"],
+                "estimated_cost_usd": recorded_cost,
+                "pricing": recorded_price,
             }
         )
 
@@ -342,9 +442,12 @@ def contextualize_quotes(document):
         total_tokens += usage.get("total_tokens") or 0
         prompt_tokens += usage.get("prompt_tokens") or 0
         completion_tokens += usage.get("completion_tokens") or 0
-        cost = usage.get("cost")
+        cost = call.get("estimated_cost_usd")
+        if not isinstance(cost, (int, float)):
+            cost = usage.get("cost")
         if isinstance(cost, (int, float)):
             total_cost += cost
+    RUN_RECORD["estimated_cost_usd"] = round(total_cost, 6)
     summary = (
         f"done: {len(zones)} zone(s), {api_calls} API call(s), "
         f"{cache_hits} cache hit(s), {included} block(s) included"
@@ -357,7 +460,7 @@ def contextualize_quotes(document):
     else:
         summary += ", 0 API tokens"
     if total_cost:
-        summary += f", ${total_cost}"
+        summary += f", ~${total_cost:.6f}"
     _progress(summary)
 
 
