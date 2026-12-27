@@ -6,3 +6,6 @@
 # Uncomment and adapt these lines for each example book:
 # !/inputs/<book-slug>.pdf
 # !/outputs/<book-slug>/
+
+fnox.local.toml
+.fnox.local.toml

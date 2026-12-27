@@ -6,6 +6,7 @@ uvx = true
 [tools]
 python = "3.12"
 uv = "0.14.0"
+fnox = "1.54.0"
 
 [tools."pypi:docling"]
 version = "2.159.2"
@@ -28,3 +29,13 @@ run = "scripts/docling-convert.sh"
 description = "Convert a PDF book to Markdown with Marker"
 raw_args = true
 run = "scripts/marker-convert.sh"
+
+[tasks.setup-fnox]
+description = "Create fnox.local.toml from fnox.local.stephane.toml when missing"
+run = """
+if [ -e fnox.local.toml ]; then
+  echo "fnox.local.toml already exists"
+  exit 0
+fi
+cp fnox.local.stephane.toml fnox.local.toml
+"""

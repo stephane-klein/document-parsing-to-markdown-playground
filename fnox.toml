@@ -1,0 +1,12 @@
+#:schema https://fnox.jdx.dev/schema.json
+
+root = true
+if_missing = "error"
+env = "exec"
+redact_exec = true
+
+[daemon]
+enabled = true
+
+[secrets.OPENAI_API_KEY]
+description = "OpenCode Go API key for the OpenAI-compatible endpoint"

@@ -39,6 +39,13 @@ LLM call remains possible for difficult cases.
 - `outputs/<book-slug>/<tool>/` — conversion outputs, not versioned, except
   for the same Creative Commons books.
 
+## Secrets
+
+Secrets are declared in `fnox.toml`. Personal provider paths live in the
+git-ignored `fnox.local.toml`, copied from `fnox.local.stephane.toml` by
+`mise run setup-fnox`. Other developers can copy `fnox.local.stephane.toml` to
+`fnox.local.toml` and adapt the provider paths.
+
 ## Status
 
 The project has not started yet. This first commit only states the goal.

@@ -40,6 +40,18 @@ This project uses **Jujutsu** (`jj`) for version control.
   converted Markdown are committed as examples for the project.
 - Declare these exceptions in `.gitignore`.
 
+## Secrets
+
+- Secrets are declared in `fnox.toml`. Personal provider paths live in the
+  git-ignored `fnox.local.toml`, copied from `fnox.local.stephane.toml` by
+  `mise run setup-fnox`.
+- A task that needs a secret runs through `fnox exec`, for example
+  `fnox exec --only OPENAI_API_KEY -- scripts/<name>.sh`.
+- Scripts read secrets from the environment variables injected by `fnox exec`.
+  A script never calls `gopass` itself.
+- Never print a secret: no `echo`, no `set -x`.
+- Run `fnox check --all` to verify that every secret resolves.
+
 ## Benchmark Rules
 
 - Start with [Docling](https://docling.ai). The other candidates are listed on
