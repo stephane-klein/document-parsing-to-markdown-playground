@@ -19,11 +19,11 @@ input_abs="$(realpath "$input")"
 slug="$(basename "$input" .pdf)"
 output_abs="$root/outputs/$slug/docling"
 
-mkdir -p "$output_abs"
-cd "$output_abs"
+docling_bin="$(command -v docling)"
+docling_python="$(sed -n '1s/^#!//p' "$docling_bin")"
 
-docling convert "$input_abs" \
-  --to md \
-  --image-export-mode referenced \
-  --output . \
+mkdir -p "$output_abs"
+
+"$docling_python" "$root/scripts/docling_convert.py" "$input_abs" \
+  --output-dir "$output_abs" \
   "$@"

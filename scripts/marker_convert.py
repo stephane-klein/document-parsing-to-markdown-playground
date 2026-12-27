@@ -8,6 +8,7 @@ blocks in the Indra path. SectionHeaderProcessor then fails on
 
 import os
 import sys
+from pathlib import Path
 
 from marker.builders.document import DocumentBuilder
 from marker.processors.blockquote import BlockquoteProcessor
@@ -68,6 +69,8 @@ def _use_improved_processors():
 
     from marker.converters.pdf import PdfConverter
 
+    from marker_footnotes import FootnoteCollectorProcessor
+
     use_llm = os.environ.get("MARKER_LLM_QUOTES") == "1"
     if use_llm:
         from marker_llm_quotes import ContextualBlockquoteProcessor
@@ -80,6 +83,7 @@ def _use_improved_processors():
                 classes.append(ContextualBlockquoteProcessor)
         else:
             classes.append(cls)
+    classes.append(FootnoteCollectorProcessor)
 
     sys.argv += [
         "--processors",
@@ -94,6 +98,56 @@ def _arg_value(name):
         if arg.startswith(f"{name}="):
             return arg.split("=", 1)[1]
     return None
+
+
+def _parse_page_range(value):
+    pages = []
+    for part in value.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            start, end = part.split("-", 1)
+            pages.extend(range(int(start), int(end) + 1))
+        else:
+            pages.append(int(part))
+    return pages
+
+
+def _normalize_footnotes():
+    import json
+
+    from footnote_normalizer import detect_pdf_footnote_calls, normalize_footnotes
+    from marker_footnotes import COLLECTED_NOTES
+
+    if not COLLECTED_NOTES:
+        return
+
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    input_path = sys.argv[1]
+    stem = Path(input_path).stem
+    markdown_path = Path(output_dir) / stem / f"{stem}.md"
+    if not markdown_path.exists():
+        return
+
+    page_range = _arg_value("--page_range") or _arg_value("--page-range")
+    page_indices = _parse_page_range(page_range) if page_range else None
+    calls = detect_pdf_footnote_calls(input_path, page_indices)
+    markdown = markdown_path.read_text(encoding="utf-8")
+    normalized, report = normalize_footnotes(markdown, calls, list(COLLECTED_NOTES))
+    markdown_path.write_text(normalized, encoding="utf-8")
+    report_path = markdown_path.with_name(f"{stem}_footnotes.json")
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(
+        f"[marker] footnotes: {len(report['converted'])} converted",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def _write_llm_record():
@@ -122,4 +176,5 @@ if __name__ == "__main__":
     try:
         convert_single_cli()
     finally:
+        _normalize_footnotes()
         _write_llm_record()

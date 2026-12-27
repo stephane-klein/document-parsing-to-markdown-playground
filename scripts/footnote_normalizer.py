@@ -1,0 +1,380 @@
+import html
+import re
+import statistics
+import unicodedata
+from collections import defaultdict
+
+import pypdfium2 as pdfium
+
+
+def _normalize_char(char):
+    if char in ("œ", "Œ"):
+        return "oe"
+    if char in ("æ", "Æ"):
+        return "ae"
+    normalized = []
+    for part in unicodedata.normalize("NFKD", char):
+        if unicodedata.combining(part):
+            continue
+        part = part.lower()
+        if part.isascii() and part.isalnum():
+            normalized.append(part)
+    return "".join(normalized)
+
+
+_HTML_TAG_RE = re.compile(r"<[^>\n]{1,200}>")
+
+
+def _iter_text_without_html_tags(text):
+    index = 0
+    while index < len(text):
+        if text[index] == "<":
+            match = _HTML_TAG_RE.match(text, index)
+            if match:
+                index = match.end()
+                continue
+        yield index, text[index]
+        index += 1
+
+
+def normalize_text(text):
+    return "".join(
+        _normalize_char(char) for _, char in _iter_text_without_html_tags(text or "")
+    )
+
+
+def normalize_with_map(text):
+    chars = []
+    mapping = []
+    for index, char in _iter_text_without_html_tags(text or ""):
+        for part in _normalize_char(char):
+            chars.append(part)
+            mapping.append(index)
+    return "".join(chars), mapping
+
+
+def clean_html_text(raw):
+    if not raw:
+        return ""
+    text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def page_char_records(textpage):
+    records = []
+    for index in range(textpage.count_chars()):
+        char = textpage.get_text_range(index, 1)
+        left, bottom, right, top = textpage.get_charbox(index)
+        records.append(
+            {
+                "ch": char,
+                "l": left,
+                "b": bottom,
+                "r": right,
+                "t": top,
+                "h": top - bottom,
+            }
+        )
+    return records
+
+
+def median_char_height_in_marker_box(chars, page_height, left, top, right, bottom):
+    heights = []
+    for char in chars:
+        if not char["ch"].strip() or char["h"] <= 0:
+            continue
+        x = (char["l"] + char["r"]) / 2
+        y = page_height - (char["b"] + char["t"]) / 2
+        if left <= x <= right and top <= y <= bottom:
+            heights.append(char["h"])
+    if not heights:
+        return None
+    return statistics.median(heights)
+
+
+def _superscript_flags(chars):
+    flags = [False] * len(chars)
+    for index, char in enumerate(chars):
+        if not char["ch"].isdigit():
+            continue
+
+        letters = []
+        cursor = index - 1
+        steps = 0
+        while cursor >= 0 and len(letters) < 4 and steps < 30:
+            candidate = chars[cursor]
+            if candidate["ch"].isalpha() and candidate["h"] > 0:
+                letters.append(candidate)
+            cursor -= 1
+            steps += 1
+
+        cursor = index + 1
+        steps = 0
+        while cursor < len(chars) and len(letters) < 8 and steps < 30:
+            candidate = chars[cursor]
+            if candidate["ch"].isalpha() and candidate["h"] > 0:
+                letters.append(candidate)
+            cursor += 1
+            steps += 1
+
+        if len(letters) < 3:
+            continue
+
+        baseline = statistics.median(letter["b"] for letter in letters)
+        height = statistics.median(letter["h"] for letter in letters)
+        if height <= 0:
+            continue
+        if char["b"] > baseline + 0.15 * height and char["h"] < 0.92 * height:
+            flags[index] = True
+    return flags
+
+
+def detect_pdf_footnote_calls(pdf_path, page_indices=None):
+    pdf = pdfium.PdfDocument(str(pdf_path))
+    if page_indices is None:
+        page_indices = range(len(pdf))
+
+    calls = []
+    for page_index in page_indices:
+        textpage = pdf[int(page_index)].get_textpage()
+        chars = page_char_records(textpage)
+        flags = _superscript_flags(chars)
+        full_text = "".join(char["ch"] for char in chars)
+
+        index = 0
+        while index < len(chars):
+            if not flags[index]:
+                index += 1
+                continue
+
+            start = index
+            digits = []
+            while (
+                index < len(chars)
+                and flags[index]
+                and chars[index]["ch"].isdigit()
+            ):
+                digits.append(chars[index]["ch"])
+                index += 1
+
+            number = "".join(digits)
+            if not number:
+                continue
+
+            before = normalize_text(full_text[max(0, start - 80) : start])[-30:]
+            after = normalize_text(full_text[index : index + 80])[:30]
+            calls.append(
+                {
+                    "number": number,
+                    "page": int(page_index) + 1,
+                    "before": before,
+                    "after": after,
+                }
+            )
+    return calls
+
+
+def _find_call_span(markdown, norm_md, mapping, call, used_spans):
+    before = call["before"]
+    after = call["after"]
+    number = call["number"]
+
+    before_lengths = sorted({len(before), 24, 18, 14, 10, 7, 5}, reverse=True)
+    after_lengths = sorted({len(after), 24, 18, 14, 10, 7, 5}, reverse=True)
+
+    for before_length in before_lengths:
+        if before_length > len(before):
+            continue
+        before_part = before[-before_length:] if before_length else ""
+        for after_length in after_lengths:
+            if after_length > len(after):
+                continue
+            after_part = after[:after_length] if after_length else ""
+            pattern = before_part + number + after_part
+
+            search_from = 0
+            while True:
+                position = norm_md.find(pattern, search_from)
+                if position == -1:
+                    break
+                number_start = position + len(before_part)
+                number_end = number_start + len(number)
+                original_start = mapping[number_start]
+                original_end = mapping[number_end - 1] + 1
+                overlap = any(
+                    not (original_end <= start or original_start >= end)
+                    for start, end in used_spans
+                )
+                fragment = markdown[original_start:original_end]
+                if not overlap and re.fullmatch(r"[\d\s\u202f\u2009]+", fragment):
+                    if (
+                        original_start >= 5
+                        and markdown[original_start - 5 : original_start] == "<sup>"
+                        and markdown[original_end : original_end + 6] == "</sup>"
+                    ):
+                        original_start -= 5
+                        original_end += 6
+                    return original_start, original_end
+                search_from = position + 1
+    return None
+
+
+def _strip_note_number(content, number):
+    content = re.sub(r"^(?:\s*<span[^>]*></span>)+", "", content).lstrip()
+    plain = re.match(rf"^\s*{re.escape(number)}[.)]\s+", content)
+    if plain:
+        return re.sub(
+            rf"^\s*{re.escape(number)}[.)]\s+", "", content, count=1
+        )
+    linked = re.match(rf"^\[(\s*){re.escape(number)}[.)]\s+", content)
+    if linked:
+        return "[" + content[linked.end() :]
+    return content
+
+
+def _extract_paragraph_containing(markdown, normalized_text):
+    norm_md, mapping = normalize_with_map(markdown)
+    lengths = [len(normalized_text), 80, 60, 40, 25, 15]
+    seen = set()
+    for length in lengths:
+        if length <= 0 or length > len(normalized_text) or length in seen:
+            continue
+        seen.add(length)
+        needle = normalized_text[:length]
+        position = norm_md.find(needle)
+        if position == -1:
+            continue
+        original = mapping[position]
+        start = markdown.rfind("\n\n", 0, original)
+        start = 0 if start == -1 else start + 2
+        end = markdown.find("\n\n", original)
+        if end == -1:
+            end = len(markdown)
+        paragraph = markdown[start:end].strip()
+        if needle in normalize_text(paragraph):
+            return start, end, paragraph
+    return None
+
+
+def normalize_footnotes(markdown, calls, notes):
+    notes_by_number = defaultdict(list)
+    for note in notes:
+        notes_by_number[str(note["number"])].append(note)
+
+    used_spans = []
+    replacements = []
+    norm_md, mapping = normalize_with_map(markdown)
+
+    for call in calls:
+        number = str(call["number"])
+        if not notes_by_number.get(number):
+            continue
+        span = _find_call_span(markdown, norm_md, mapping, call, used_spans)
+        if span is None:
+            continue
+        note = notes_by_number[number].pop(0)
+        used_spans.append(span)
+        replacements.append(
+            {
+                "id": str(len(replacements) + 1),
+                "number": number,
+                "note": note,
+                "span": span,
+            }
+        )
+
+    replacements.sort(key=lambda item: item["span"][0], reverse=True)
+    work = markdown
+    for replacement in replacements:
+        start, end = replacement["span"]
+        work = work[:start] + f"[^{replacement['id']}]" + work[end:]
+
+    replacements_ascending = list(reversed(replacements))
+
+    tag_pattern = re.compile(r"<sup>\s*(\d+)\s*</sup>")
+    tag_replacements = []
+    for match in tag_pattern.finditer(work):
+        number = match.group(1)
+        if not notes_by_number.get(number):
+            continue
+        note = notes_by_number[number].pop(0)
+        new_id = str(len(replacements_ascending) + len(tag_replacements) + 1)
+        tag_replacements.append(
+            {
+                "start": match.start(),
+                "end": match.end(),
+                "id": new_id,
+                "number": number,
+                "note": note,
+                "span": None,
+            }
+        )
+    for item in reversed(tag_replacements):
+        work = work[: item["start"]] + f"[^{item['id']}]" + work[item["end"] :]
+    for item in tag_replacements:
+        replacements_ascending.append(
+            {
+                "id": item["id"],
+                "number": item["number"],
+                "note": item["note"],
+                "span": None,
+            }
+        )
+
+    definitions = []
+    converted = []
+    extracted_notes = []
+    for replacement in replacements_ascending:
+        note = replacement["note"]
+        needle = normalize_text(note["text"])
+        extracted = _extract_paragraph_containing(work, needle)
+        if extracted is not None:
+            start, end, paragraph = extracted
+            content = _strip_note_number(paragraph, replacement["number"])
+            extracted_notes.append((start, end, replacement))
+        else:
+            content = _strip_note_number(note["text"], replacement["number"])
+        content = content.strip()
+        if content:
+            definitions.append((replacement["id"], content))
+        converted.append(
+            {
+                "id": replacement["id"],
+                "number": replacement["number"],
+                "page": note.get("page"),
+            }
+        )
+
+    if definitions:
+        definitions_text = "\n\n".join(
+            f"[^{note_id}]: {content}" for note_id, content in definitions
+        )
+        insertion_point = None
+        ordered_extractions = sorted(extracted_notes, key=lambda item: item[0])
+        if ordered_extractions:
+            insertion_point = ordered_extractions[0][0]
+        for start, end, _replacement in reversed(ordered_extractions):
+            work = work[:start] + work[end:]
+
+        if insertion_point is not None:
+            before = work[:insertion_point].rstrip()
+            after = work[insertion_point:].lstrip()
+            work = before + "\n\n" + definitions_text
+            if after:
+                work += "\n\n" + after
+        else:
+            work = work.rstrip() + "\n\n" + definitions_text
+        work = work.rstrip() + "\n"
+        work = re.sub(r"\n{3,}", "\n\n", work)
+
+    report = {
+        "calls_detected": len(calls),
+        "notes_detected": len(notes),
+        "converted": converted,
+        "unmatched_calls": [
+            call["number"]
+            for call in calls
+            if not any(item["number"] == str(call["number"]) for item in converted)
+        ],
+    }
+    return work, report
