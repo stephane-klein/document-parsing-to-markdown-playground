@@ -14,7 +14,10 @@ from marker.builders.document import DocumentBuilder
 from marker.processors.blockquote import BlockquoteProcessor
 from marker.scripts.convert_single import convert_single_cli
 
-from marker_processors import ImprovedBlockquoteProcessor
+from marker_processors import (
+    ImprovedBlockquoteProcessor,
+    ParagraphContinuationProcessor,
+)
 
 _original_call = DocumentBuilder.__call__
 
@@ -83,6 +86,7 @@ def _use_improved_processors():
                 classes.append(ContextualBlockquoteProcessor)
         else:
             classes.append(cls)
+    classes.append(ParagraphContinuationProcessor)
     classes.append(FootnoteCollectorProcessor)
 
     sys.argv += [
