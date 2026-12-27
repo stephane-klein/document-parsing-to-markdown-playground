@@ -1,0 +1,21 @@
+[settings.pypi]
+# The global mise config installs PyPI tools with pipx (pypi.uvx = false).
+# Docling needs uv to lock and install its PyTorch CPU dependency graph.
+uvx = true
+
+[tools]
+python = "3.12"
+uv = "0.14.0"
+
+[tools."pypi:docling"]
+version = "2.159.2"
+uvx = true
+extras = ["rapidocr"]
+with = ["torch", "torchvision"]
+indexes = [{ name = "pytorch-cpu", url = "https://download.pytorch.org/whl/cpu", explicit = true }]
+sources = { torch = { index = "pytorch-cpu" }, torchvision = { index = "pytorch-cpu" } }
+
+[tasks.docling]
+description = "Convert a PDF book to Markdown with Docling"
+raw_args = true
+run = "scripts/docling-convert.sh"
