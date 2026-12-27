@@ -65,6 +65,10 @@ unavailable.
 The estimate appears in the progress output as `~$0.000396`. It is also stored
 in the `*_llm_quotes.json` run record, per call and as a total.
 
+The progress output also shows the model, its provider and the reasoning
+effort. Set `MARKER_LLM_REASONING_EFFORT` to choose an effort such as `low`,
+`high` or `max`. When the variable is unset, the provider default applies.
+
 ## Status
 
 The project has not started yet. This first commit only states the goal.

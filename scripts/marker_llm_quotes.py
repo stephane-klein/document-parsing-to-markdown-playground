@@ -19,6 +19,8 @@ PROMPT_VERSION = "marker-llm-quotes-v1"
 DEFAULT_ENDPOINT = "https://opencode.ai/zen/go/v1/chat/completions"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 DEFAULT_SESSION = "document-parsing-to-markdown-playground/0.1"
+REASONING_EFFORT = os.environ.get("MARKER_LLM_REASONING_EFFORT", "").strip() or None
+REASONING_LABEL = REASONING_EFFORT or "default"
 CACHE_DIR = Path(__file__).resolve().parent.parent / ".cache" / "marker-llm-quotes"
 
 ALLOWED_BLOCK_TYPES = {
@@ -42,6 +44,7 @@ SYSTEM_PROMPT = (
 RUN_RECORD = {
     "endpoint": os.environ.get("MARKER_LLM_ENDPOINT", DEFAULT_ENDPOINT),
     "model": os.environ.get("MARKER_LLM_MODEL", DEFAULT_MODEL),
+    "reasoning_effort": REASONING_LABEL,
     "prompt_version": PROMPT_VERSION,
     "calls": [],
 }
@@ -161,6 +164,8 @@ def _call_llm(window, model, endpoint):
         "temperature": 0,
         "response_format": {"type": "json_object"},
     }
+    if REASONING_EFFORT:
+        payload["reasoning_effort"] = REASONING_EFFORT
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
@@ -202,6 +207,8 @@ def _resolve_include(window, model, endpoint, on_miss=None, price_for_call=None)
         "prompt_version": PROMPT_VERSION,
         "window": window,
     }
+    if REASONING_EFFORT:
+        cache_input["reasoning_effort"] = REASONING_EFFORT
     cache_key = hashlib.sha256(
         json.dumps(cache_input, sort_keys=True, ensure_ascii=False).encode("utf-8")
     ).hexdigest()
@@ -261,6 +268,7 @@ def _resolve_include(window, model, endpoint, on_miss=None, price_for_call=None)
             {
                 "model": model,
                 "prompt_version": PROMPT_VERSION,
+                "reasoning_effort": REASONING_LABEL,
                 "window": window,
                 "response": result,
                 "usage": usage,
@@ -297,22 +305,22 @@ def contextualize_quotes(document):
         _progress("no quote zone found")
         return
 
+    pricing = load_pricing(
+        endpoint,
+        warn=lambda message: _progress(f"pricing unavailable: {message}"),
+    )
+    provider = pricing.provider if pricing is not None else None
+    RUN_RECORD["provider"] = provider
+    _progress(
+        f"model: {model}, provider: {provider or 'unknown'}, "
+        f"reasoning: {REASONING_LABEL}"
+    )
     _progress(f"{len(zones)} quote zone(s) found")
 
-    pricing = None
-    pricing_loaded = False
     model_price_warned = False
 
     def price_for_call(called_at):
-        nonlocal pricing, pricing_loaded, model_price_warned
-        if not pricing_loaded:
-            pricing = load_pricing(
-                endpoint,
-                warn=lambda message: _progress(
-                    f"pricing unavailable: {message}"
-                ),
-            )
-            pricing_loaded = True
+        nonlocal model_price_warned
         if pricing is None:
             return None
         price = pricing.price_at(model, called_at)
