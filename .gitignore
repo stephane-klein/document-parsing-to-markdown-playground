@@ -11,3 +11,4 @@ fnox.local.toml
 .fnox.local.toml
 __pycache__/
 *.pyc
+.cache/

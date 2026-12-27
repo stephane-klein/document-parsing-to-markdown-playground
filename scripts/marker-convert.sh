@@ -17,7 +17,8 @@ fi
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 input_abs="$(realpath "$input")"
 slug="$(basename "$input" .pdf)"
-output_abs="$root/outputs/$slug/marker"
+variant="${MARKER_OUTPUT_NAME:-marker}"
+output_abs="$root/outputs/$slug/$variant"
 
 marker_bin="$(command -v marker_single)"
 marker_python="$(sed -n '1s/^#!//p' "$marker_bin")"

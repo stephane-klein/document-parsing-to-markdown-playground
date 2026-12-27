@@ -30,6 +30,11 @@ description = "Convert a PDF book to Markdown with Marker"
 raw_args = true
 run = "scripts/marker-convert.sh"
 
+[tasks.marker-llm]
+description = "Convert a PDF book to Markdown with Marker and LLM quote resolution"
+raw_args = true
+run = "MARKER_LLM_QUOTES=1 MARKER_OUTPUT_NAME=marker-llm fnox exec --only OPENAI_API_KEY -- scripts/marker-convert.sh"
+
 [tasks.setup-fnox]
 description = "Create fnox.local.toml from fnox.local.stephane.toml when missing"
 run = """
