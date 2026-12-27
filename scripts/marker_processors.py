@@ -4,6 +4,7 @@ from typing import Annotated
 
 from marker.processors import BaseProcessor
 from marker.processors.blockquote import BlockquoteProcessor
+from marker.processors.marginalia import MarginaliaProcessor
 from marker.schema import BlockTypes
 from marker.schema.document import Document
 
@@ -129,6 +130,59 @@ def _paragraph_inner_html(raw):
     return match.group(1)
 
 
+def _is_page_continuation(prev_page, prev_block, page, block):
+    text_block_types = (BlockTypes.Text, BlockTypes.TextInlineMath)
+    if prev_block.block_type not in text_block_types:
+        return False
+    if block.block_type not in text_block_types:
+        return False
+    if prev_page.page_id == page.page_id:
+        return False
+
+    prev_height = prev_page.polygon.height
+    next_height = page.polygon.height
+    if prev_height <= 0 or next_height <= 0:
+        return False
+    if prev_block.polygon.y_end < 0.8 * prev_height:
+        return False
+    if block.polygon.y_start > 0.2 * next_height:
+        return False
+
+    prev_text = clean_html_text(getattr(prev_block, "html", None) or "")
+    next_text = clean_html_text(getattr(block, "html", None) or "")
+    if not prev_text or not next_text:
+        return False
+    if _TERMINAL_PUNCTUATION_RE.search(prev_text):
+        return False
+    return _starts_continuation(next_text)
+
+
+class ContinuationAwareMarginaliaProcessor(MarginaliaProcessor):
+    """Keep page-top paragraph continuations out of running headers."""
+
+    def __init__(self, config):
+        super().__init__(config)
+
+    def __call__(self, document: Document):
+        protected = []
+        previous = None
+        for page in document.pages:
+            for block_id in page.structure or []:
+                block = page.get_block(block_id)
+                if block is None or block.removed or block.ignore_for_output:
+                    continue
+                if previous is not None:
+                    prev_page, prev_block = previous
+                    if _is_page_continuation(prev_page, prev_block, page, block):
+                        protected.append(block)
+                previous = (page, block)
+
+        super().__call__(document)
+
+        for block in protected:
+            block.ignore_for_output = False
+
+
 class ParagraphContinuationProcessor(BaseProcessor):
     """Join paragraphs split by a page break.
 
@@ -141,32 +195,6 @@ class ParagraphContinuationProcessor(BaseProcessor):
 
     def __init__(self, config):
         super().__init__(config)
-
-    def _is_page_continuation(self, prev_page, prev_block, page, block):
-        text_block_types = (BlockTypes.Text, BlockTypes.TextInlineMath)
-        if prev_block.block_type not in text_block_types:
-            return False
-        if block.block_type not in text_block_types:
-            return False
-        if prev_page.page_id == page.page_id:
-            return False
-
-        prev_height = prev_page.polygon.height
-        next_height = page.polygon.height
-        if prev_height <= 0 or next_height <= 0:
-            return False
-        if prev_block.polygon.y_end < 0.8 * prev_height:
-            return False
-        if block.polygon.y_start > 0.2 * next_height:
-            return False
-
-        prev_text = clean_html_text(getattr(prev_block, "html", None) or "")
-        next_text = clean_html_text(getattr(block, "html", None) or "")
-        if not prev_text or not next_text:
-            return False
-        if _TERMINAL_PUNCTUATION_RE.search(prev_text):
-            return False
-        return _starts_continuation(next_text)
 
     def _merge_blocks(self, prev_block, block):
         prev_html = getattr(prev_block, "html", None) or ""
@@ -203,7 +231,7 @@ class ParagraphContinuationProcessor(BaseProcessor):
                     continue
                 if previous is not None:
                     prev_page, prev_block = previous
-                    if self._is_page_continuation(
+                    if _is_page_continuation(
                         prev_page, prev_block, page, block
                     ) and self._merge_blocks(prev_block, block):
                         block.ignore_for_output = True

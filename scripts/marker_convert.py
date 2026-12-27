@@ -12,9 +12,11 @@ from pathlib import Path
 
 from marker.builders.document import DocumentBuilder
 from marker.processors.blockquote import BlockquoteProcessor
+from marker.processors.marginalia import MarginaliaProcessor
 from marker.scripts.convert_single import convert_single_cli
 
 from marker_processors import (
+    ContinuationAwareMarginaliaProcessor,
     ImprovedBlockquoteProcessor,
     ParagraphContinuationProcessor,
 )
@@ -84,6 +86,8 @@ def _use_improved_processors():
             classes.append(ImprovedBlockquoteProcessor)
             if use_llm:
                 classes.append(ContextualBlockquoteProcessor)
+        elif cls is MarginaliaProcessor:
+            classes.append(ContinuationAwareMarginaliaProcessor)
         else:
             classes.append(cls)
     classes.append(ParagraphContinuationProcessor)
