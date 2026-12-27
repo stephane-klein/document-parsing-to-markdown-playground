@@ -219,6 +219,38 @@ def _cleanup_markdown():
         )
 
 
+def _restore_outline_hierarchy():
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    from outline_structure import apply_outline_structure_file
+
+    input_path = sys.argv[1]
+    stem = Path(input_path).stem
+    markdown_path = Path(output_dir) / stem / f"{stem}.md"
+    if not markdown_path.exists():
+        return
+
+    report = apply_outline_structure_file(markdown_path, input_path)
+    if report["outline_empty"]:
+        print(
+            f"[marker] outline: no PDF bookmarks in {Path(input_path).name}; "
+            "hierarchy unchanged",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    print(
+        "[marker] outline: "
+        f"{report['matched_count']}/{report['outline_entries']} bookmark(s) matched, "
+        f"{report['merged_groups']} heading group(s) merged, "
+        f"{len(report['unmatched_headings'])} heading(s) unmatched",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def _apply_typography():
     output_dir = _arg_value("--output_dir")
     if not output_dir or len(sys.argv) < 2:
@@ -273,5 +305,6 @@ if __name__ == "__main__":
         _normalize_footnotes()
         _normalize_markdown()
         _cleanup_markdown()
+        _restore_outline_hierarchy()
         _apply_typography()
         _write_llm_record()

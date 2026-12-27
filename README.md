@@ -69,6 +69,33 @@ The progress output also shows the model, its provider and the reasoning
 effort. Set `MARKER_LLM_REASONING_EFFORT` to choose an effort such as `low`,
 `high` or `max`. When the variable is unset, the provider default applies.
 
+## Heading hierarchy
+
+Marker sets the same heading level for every section title in the current
+setup. The conversion therefore restores the hierarchy from the bookmarks of
+the source PDF.
+
+The pass runs after the LLM cleanup and before the French typography pass.
+It applies to both `mise run marker` and `mise run marker-llm`.
+The pass is a non-default option of these runs. Its report is stored next to
+the Markdown file as `<book>_outline.json`.
+
+The pass maps the bookmark depth to Markdown levels:
+
+- bookmark level 0 becomes `##`;
+- bookmark level 1 becomes `###`;
+- bookmark level 2 becomes `####`.
+
+When two or three Markdown headings match one bookmark, the pass merges them.
+A chapter prefix uses a dash, for example
+`Chapitre 1 - Qu’est-ce qu’un job à la con ?`.
+A title wrapped on two lines is joined with a space.
+Headings that are not in the PDF outline are demoted below the current
+section and listed in the report.
+
+A PDF without bookmarks keeps the levels produced by Marker.
+The report then states that the outline is empty.
+
 ## Status
 
 The project has not started yet. This first commit only states the goal.
