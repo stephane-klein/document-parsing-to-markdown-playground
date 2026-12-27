@@ -219,6 +219,31 @@ def _cleanup_markdown():
         )
 
 
+def _apply_typography():
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    from french_typography import normalize_markdown_typography
+
+    input_path = sys.argv[1]
+    stem = Path(input_path).stem
+    markdown_path = Path(output_dir) / stem / f"{stem}.md"
+    if not markdown_path.exists():
+        return
+
+    markdown = markdown_path.read_text(encoding="utf-8")
+    normalized, count = normalize_markdown_typography(markdown)
+    if normalized == markdown:
+        return
+    markdown_path.write_text(normalized, encoding="utf-8")
+    print(
+        f"[marker] typography: French rules applied ({count} change(s))",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def _write_llm_record():
     if os.environ.get("MARKER_LLM_QUOTES") != "1":
         return
@@ -248,4 +273,5 @@ if __name__ == "__main__":
         _normalize_footnotes()
         _normalize_markdown()
         _cleanup_markdown()
+        _apply_typography()
         _write_llm_record()
