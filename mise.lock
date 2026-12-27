@@ -49,6 +49,87 @@ url = "https://github.com/jdx/fnox/releases/download/v1.54.0/fnox-x86_64-pc-wind
 signer = "sigstore-oidc:https://github.com/jdx/fnox/.github/workflows/release.yml"
 repository_ids = { repository = "1078762196" }
 
+[[tools."github:k1LoW/mo"]]
+version = "1.8.2"
+backend = "github:k1LoW/mo"
+specifiers = ["1.8.2"]
+
+[tools."github:k1LoW/mo"."platforms.linux-arm64"]
+checksum = "sha256:49eef17ba90bf8cbd8ed65c36955d5a7f5572b372bbf0ee1a3f51e2fbec34781"
+url = "https://github.com/k1LoW/mo/releases/download/v1.8.2/mo_v1.8.2_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/k1LoW/mo/releases/assets/759444081"
+provenance = "github-attestations"
+
+[tools."github:k1LoW/mo"."platforms.linux-arm64-musl"]
+checksum = "sha256:49eef17ba90bf8cbd8ed65c36955d5a7f5572b372bbf0ee1a3f51e2fbec34781"
+url = "https://github.com/k1LoW/mo/releases/download/v1.8.2/mo_v1.8.2_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/k1LoW/mo/releases/assets/759444081"
+provenance = "github-attestations"
+
+[tools."github:k1LoW/mo"."platforms.linux-x64"]
+checksum = "sha256:3b8a35b89c41df05a5769b3b7fb13e3ffef358c5e990e89520487218a268fcf1"
+url = "https://github.com/k1LoW/mo/releases/download/v1.8.2/mo_v1.8.2_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/k1LoW/mo/releases/assets/759443939"
+provenance = "github-attestations"
+
+[tools."github:k1LoW/mo"."platforms.linux-x64-musl"]
+checksum = "sha256:3b8a35b89c41df05a5769b3b7fb13e3ffef358c5e990e89520487218a268fcf1"
+url = "https://github.com/k1LoW/mo/releases/download/v1.8.2/mo_v1.8.2_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/k1LoW/mo/releases/assets/759443939"
+provenance = "github-attestations"
+
+[tools."github:k1LoW/mo"."platforms.macos-arm64"]
+checksum = "sha256:4c2968a9ab02f3687ea81961085c106f232a2c63ba5088ec819b3955a1424c5e"
+url = "https://github.com/k1LoW/mo/releases/download/v1.8.2/mo_v1.8.2_darwin_arm64.zip"
+url_api = "https://api.github.com/repos/k1LoW/mo/releases/assets/759443937"
+provenance = "github-attestations"
+
+[tools."github:k1LoW/mo"."platforms.macos-x64"]
+checksum = "sha256:d833f1e5450a8e5cce383c371c1b9b268baddd2cdc0ca32cb6eb765d0272e0b3"
+url = "https://github.com/k1LoW/mo/releases/download/v1.8.2/mo_v1.8.2_darwin_amd64.zip"
+url_api = "https://api.github.com/repos/k1LoW/mo/releases/assets/759444129"
+provenance = "github-attestations"
+
+[tools."github:k1LoW/mo"."platforms.windows-x64"]
+checksum = "sha256:75bf9e8b02c17e55ee90a37f6f6ae1d6a2c191b87e2a2014059d56e65670432d"
+url = "https://github.com/k1LoW/mo/releases/download/v1.8.2/mo_v1.8.2_windows_amd64.tar.gz"
+url_api = "https://api.github.com/repos/k1LoW/mo/releases/assets/759443949"
+provenance = "github-attestations"
+
+[[tools.pitchfork]]
+version = "2.41.0"
+backend = "packslip:github.com/jdx/pitchfork"
+specifiers = ["2.41.0"]
+unsupported_platforms = [
+    "linux-arm64-musl",
+    "linux-x64-musl",
+    "macos-x64",
+]
+
+[tools.pitchfork."platforms.linux-arm64"]
+checksum = "sha256:b6e96d206b129fa76611e5259b2c078020025b29e3fcdcf79ca54adb7c4d023f"
+url = "https://github.com/jdx/pitchfork/releases/download/v2.41.0/pitchfork-aarch64-unknown-linux-gnu.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/pitchfork/.github/workflows/release.yml"
+repository_ids = { repository = "899500793" }
+
+[tools.pitchfork."platforms.linux-x64"]
+checksum = "sha256:f4a2d853c14407989d30c63d53a3118562e08df8bf513cc7bc2185a1117b8573"
+url = "https://github.com/jdx/pitchfork/releases/download/v2.41.0/pitchfork-x86_64-unknown-linux-gnu.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/pitchfork/.github/workflows/release.yml"
+repository_ids = { repository = "899500793" }
+
+[tools.pitchfork."platforms.macos-arm64"]
+checksum = "sha256:55be7fa6a110a4e5f51a28e2f02f3870bad7ea34cd59c23a37ede4244b6f8674"
+url = "https://github.com/jdx/pitchfork/releases/download/v2.41.0/pitchfork-aarch64-apple-darwin.tar.gz"
+signer = "sigstore-oidc:https://github.com/jdx/pitchfork/.github/workflows/release.yml"
+repository_ids = { repository = "899500793" }
+
+[tools.pitchfork."platforms.windows-x64"]
+checksum = "sha256:dbf9dceec61eef4ff71ed8d307bfabc632640ef70650c09fd1380cce52abd3a1"
+url = "https://github.com/jdx/pitchfork/releases/download/v2.41.0/pitchfork-x86_64-pc-windows-msvc.zip"
+signer = "sigstore-oidc:https://github.com/jdx/pitchfork/.github/workflows/release.yml"
+repository_ids = { repository = "899500793" }
+
 [[tools."pypi:docling"]]
 version = "2.159.2"
 backend = "pypi:docling"

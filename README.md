@@ -51,6 +51,32 @@ git-ignored `fnox.local.toml`, copied from `fnox.local.stephane.toml` by
 The project has not started yet. This first commit only states the goal.
 The benchmark protocol, the test scripts and the results will come later.
 
+## Markdown Viewer
+
+Generated Markdown files can be viewed in a local web browser with
+[mo](https://github.com/k1LoW/mo), through the Pitchfork proxy.
+
+Run `mise install` once to install the tools.
+Then start the viewer:
+
+```sh
+mise run view
+```
+
+The task prints the HTTPS proxy URL of the viewer.
+Run `pitchfork proxy status` at any time to find this URL again.
+The viewer watches `outputs/` and reloads files when they change.
+It includes files ignored by `.gitignore` because the daemon uses `--no-ignore`.
+
+Stop the viewer with:
+
+```sh
+mise run view-stop
+```
+
+The daemon runs under [Pitchfork](https://pitchfork.jdx.dev/) and listens on
+`127.0.0.1` only. The Pitchfork proxy provides the HTTPS URL.
+
 ## AI-Assisted Development
 
 This project is developed with:

@@ -7,6 +7,8 @@ uvx = true
 python = "3.12"
 uv = "0.14.0"
 fnox = "1.54.0"
+pitchfork = "2.41.0"
+"github:k1LoW/mo" = "1.8.2"
 
 [tools."pypi:docling"]
 version = "2.159.2"
@@ -44,3 +46,14 @@ if [ -e fnox.local.toml ]; then
 fi
 cp fnox.local.stephane.toml fnox.local.toml
 """
+
+[tasks.view]
+description = "Start the Markdown viewer behind the Pitchfork proxy"
+run = """
+pitchfork start mo
+pitchfork list --json --project | jq -r '.[] | select(.name == "mo") | .proxy_url // empty'
+"""
+
+[tasks.view-stop]
+description = "Stop the Markdown viewer"
+run = "pitchfork stop mo"

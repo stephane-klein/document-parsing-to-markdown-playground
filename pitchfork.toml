@@ -1,0 +1,15 @@
+#:schema https://pitchfork.jdx.dev/schema.json
+[settings.general]
+mise = true
+
+[settings.proxy]
+enable = true
+
+[daemons.mo]
+# mo must stay in the foreground for Pitchfork to supervise it.
+# --no-ignore makes the outputs/ directory visible despite .gitignore.
+run = "mkdir -p outputs && exec mo --foreground --no-open --bind 127.0.0.1 --port $PORT -w -R --no-ignore outputs/"
+port = { expect = [6275], bump = true }
+ready_cmd = { run = "curl -fsS -o /dev/null http://127.0.0.1:$PORT/", timeout = "15s" }
+stop_signal = { signal = "SIGTERM", timeout = "10s" }
+auto = ["stop"]
