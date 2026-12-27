@@ -6,7 +6,9 @@ from marker.processors import BaseProcessor
 from marker.processors.blockquote import BlockquoteProcessor
 from marker.processors.marginalia import MarginaliaProcessor
 from marker.schema import BlockTypes
+from marker.schema.blocks import Text
 from marker.schema.document import Document
+from marker.schema.polygon import PolygonBox
 
 from footnote_normalizer import clean_html_text
 
@@ -237,3 +239,148 @@ class ParagraphContinuationProcessor(BaseProcessor):
                         block.ignore_for_output = True
                         continue
                 previous = (page, block)
+
+
+_SINGLE_LIST_MARKER_RE = re.compile(r"^[-–—•]\s+(.+)$")
+_SENTENCE_END_RE = re.compile(r"[.!?…][»”\"')\]]*$")
+
+
+class SingleParagraphListProcessor(BaseProcessor):
+    """Turn a single unindented list-like paragraph back into a paragraph."""
+
+    def __init__(self, config):
+        super().__init__(config)
+
+    def __call__(self, document: Document):
+        for page in document.pages:
+            page_blocks = [
+                block
+                for block in page.structure_blocks(document)
+                if block is not None and not block.removed and not block.ignore_for_output
+            ]
+            body_lefts = [
+                block.polygon.x_start
+                for block in page_blocks
+                if block.block_type == BlockTypes.Text
+                and block.polygon.width > 0.2 * page.polygon.width
+            ]
+            if not body_lefts:
+                continue
+            body_left = min(body_lefts)
+            tolerance = 0.02 * page.polygon.width
+
+            for block in page_blocks:
+                if block.block_type != BlockTypes.ListGroup:
+                    continue
+                html = getattr(block, "html", None) or ""
+                if "<li" in html.lower() or "<ul" in html.lower():
+                    continue
+                text = clean_html_text(html)
+                match = _SINGLE_LIST_MARKER_RE.match(text)
+                if match is None:
+                    continue
+                if not _SENTENCE_END_RE.search(match.group(1)):
+                    continue
+                if block.polygon.x_start > body_left + tolerance:
+                    continue
+                block.html = f"<p>{match.group(1)}</p>"
+
+
+def _pdftext_asterisk_boxes(page):
+    pdftext = getattr(page, "pdftext_page", None)
+    if not pdftext:
+        return []
+
+    width = pdftext.get("width") or page.polygon.width
+    height = pdftext.get("height") or page.polygon.height
+    stars = []
+    for block in pdftext.get("blocks", []):
+        for line in block.get("lines", []):
+            for span in line.get("spans", []):
+                for char in span.get("chars", []) or []:
+                    if char.get("char") != "*":
+                        continue
+                    bbox = char.get("bbox")
+                    if bbox and len(bbox) == 4:
+                        stars.append(list(bbox))
+
+    groups = []
+    margin = 15
+    for box in stars:
+        for group in groups:
+            if not (
+                box[2] < group[0] - margin
+                or box[0] > group[2] + margin
+                or box[3] < group[1] - margin
+                or box[1] > group[3] + margin
+            ):
+                group[0] = min(group[0], box[0])
+                group[1] = min(group[1], box[1])
+                group[2] = max(group[2], box[2])
+                group[3] = max(group[3], box[3])
+                group[4] += 1
+                break
+        else:
+            groups.append([box[0], box[1], box[2], box[3], 1])
+
+    boxes = []
+    for left, top, right, bottom, count in groups:
+        if count < 2:
+            continue
+        center_x = (left + right) / 2
+        if abs(center_x - width / 2) > 0.15 * width:
+            continue
+        if right - left > 0.15 * width or bottom - top > 0.08 * height:
+            continue
+        boxes.append((left, top, right, bottom))
+    return boxes
+
+
+class OrnamentSeparatorProcessor(BaseProcessor):
+    """Insert asterisk ornaments that Marker's layout pass missed."""
+
+    def __init__(self, config):
+        super().__init__(config)
+
+    def __call__(self, document: Document):
+        for page in document.pages:
+            ornament_boxes = _pdftext_asterisk_boxes(page)
+            if not ornament_boxes:
+                continue
+
+            existing_boxes = [
+                block.polygon.bbox
+                for block in page.structure_blocks(document)
+                if block is not None and not block.removed
+            ]
+            for left, top, right, bottom in ornament_boxes:
+                if any(
+                    left - 3 <= box[2]
+                    and right + 3 >= box[0]
+                    and top - 3 <= box[3]
+                    and bottom + 3 >= box[1]
+                    for box in existing_boxes
+                ):
+                    continue
+
+                polygon = PolygonBox(
+                    polygon=[
+                        [left, top],
+                        [right, top],
+                        [right, bottom],
+                        [left, bottom],
+                    ]
+                )
+                block = page.add_block(Text, polygon)
+                block.source = "heuristics"
+                block.html = "<hr />"
+
+                center_y = (top + bottom) / 2
+                insert_at = len(page.structure)
+                for index, block_id in enumerate(page.structure):
+                    existing = page.get_block(block_id)
+                    if existing is not None and existing.polygon.center[1] > center_y:
+                        insert_at = index
+                        break
+                page.structure.insert(insert_at, block.id)
+                existing_boxes.append(block.polygon.bbox)

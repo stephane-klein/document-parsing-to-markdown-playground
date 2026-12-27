@@ -18,7 +18,9 @@ from marker.scripts.convert_single import convert_single_cli
 from marker_processors import (
     ContinuationAwareMarginaliaProcessor,
     ImprovedBlockquoteProcessor,
+    OrnamentSeparatorProcessor,
     ParagraphContinuationProcessor,
+    SingleParagraphListProcessor,
 )
 
 _original_call = DocumentBuilder.__call__
@@ -73,6 +75,7 @@ def _use_improved_processors():
         return
 
     from marker.converters.pdf import PdfConverter
+    from marker.processors.table import TableProcessor
 
     from marker_footnotes import FootnoteCollectorProcessor
 
@@ -88,10 +91,14 @@ def _use_improved_processors():
                 classes.append(ContextualBlockquoteProcessor)
         elif cls is MarginaliaProcessor:
             classes.append(ContinuationAwareMarginaliaProcessor)
+        elif cls is TableProcessor:
+            classes.append(OrnamentSeparatorProcessor)
+            classes.append(cls)
         else:
             classes.append(cls)
     classes.append(ParagraphContinuationProcessor)
     classes.append(FootnoteCollectorProcessor)
+    classes.append(SingleParagraphListProcessor)
 
     sys.argv += [
         "--processors",
