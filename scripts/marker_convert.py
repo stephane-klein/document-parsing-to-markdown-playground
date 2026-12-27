@@ -158,6 +158,34 @@ def _normalize_footnotes():
     )
 
 
+def _normalize_markdown():
+    from markdown_normalizer import normalize_markdown
+
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    input_path = sys.argv[1]
+    stem = Path(input_path).stem
+    markdown_path = Path(output_dir) / stem / f"{stem}.md"
+    if not markdown_path.exists():
+        return
+
+    markdown = markdown_path.read_text(encoding="utf-8")
+    normalized, report = normalize_markdown(markdown)
+    if normalized == markdown:
+        return
+    markdown_path.write_text(normalized, encoding="utf-8")
+    print(
+        "[marker] markdown: "
+        f"{report['chapters_merged']} heading(s) merged, "
+        f"{report['separators']} separator(s) converted, "
+        f"{report['superscripts_repaired']} superscript(s) repaired",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
 def _write_llm_record():
     if os.environ.get("MARKER_LLM_QUOTES") != "1":
         return
@@ -185,4 +213,5 @@ if __name__ == "__main__":
         convert_single_cli()
     finally:
         _normalize_footnotes()
+        _normalize_markdown()
         _write_llm_record()
