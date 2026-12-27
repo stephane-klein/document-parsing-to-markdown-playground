@@ -15,6 +15,15 @@ sources = '{"torch":{"index":"pytorch-cpu"},"torchvision":{"index":"pytorch-cpu"
 uvx = "true"
 with = '["torch","torchvision"]'
 
+[[tools."pypi:marker-pdf"]]
+version = "2.2.1"
+backend = "pypi:marker-pdf"
+specifiers = ["2.2.1"]
+uv = { path = ".mise/locks/pypi-marker-pdf/2.2.1~b04a6bc0", digest = "sha256:d88a7c914989c5dd8190ea72183e7475a86320dfe172e2b288db457050014c1d" }
+
+[tools."pypi:marker-pdf".options]
+uvx = "true"
+
 [[tools.python]]
 version = "3.12.16"
 backend = "core:python"

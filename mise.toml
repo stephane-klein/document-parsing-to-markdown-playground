@@ -15,7 +15,16 @@ with = ["torch", "torchvision"]
 indexes = [{ name = "pytorch-cpu", url = "https://download.pytorch.org/whl/cpu", explicit = true }]
 sources = { torch = { index = "pytorch-cpu" }, torchvision = { index = "pytorch-cpu" } }
 
+[tools."pypi:marker-pdf"]
+version = "2.2.1"
+uvx = true
+
 [tasks.docling]
 description = "Convert a PDF book to Markdown with Docling"
 raw_args = true
 run = "scripts/docling-convert.sh"
+
+[tasks.marker]
+description = "Convert a PDF book to Markdown with Marker"
+raw_args = true
+run = "scripts/marker-convert.sh"
