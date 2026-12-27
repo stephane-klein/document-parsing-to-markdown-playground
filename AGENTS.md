@@ -51,6 +51,9 @@ This project uses **Jujutsu** (`jj`) for version control.
   A script never calls `gopass` itself.
 - Never print a secret: no `echo`, no `set -x`.
 - Run `fnox check --all` to verify that every secret resolves.
+- Run `mise run betterleaks-scan` before `jj git push`. Run
+  `mise run betterleaks-check` to scan the current change. The configuration is
+  in `.betterleaks.toml`.
 
 ## Benchmark Rules
 

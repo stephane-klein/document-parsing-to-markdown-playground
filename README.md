@@ -77,6 +77,28 @@ mise run view-stop
 The daemon runs under [Pitchfork](https://pitchfork.jdx.dev/) and listens on
 `127.0.0.1` only. The Pitchfork proxy provides the HTTPS URL.
 
+## Secret detection with betterleaks
+
+[Betterleaks](https://github.com/betterleaks/betterleaks) scans the repository
+for leaked secrets. The configuration is in `.betterleaks.toml`.
+
+Run `mise install` once to install the tool.
+Then check the current change:
+
+```sh
+mise run betterleaks-check
+```
+
+Run a full scan before pushing:
+
+```sh
+mise run betterleaks-scan
+```
+
+`jj` does not run git hooks, so these tasks are not automatic.
+Run `betterleaks-check` on your change and `betterleaks-scan` before
+`jj git push`.
+
 ## AI-Assisted Development
 
 This project is developed with:

@@ -1,0 +1,18 @@
+# Skip whole files before regex matching. A prefilter returns true to skip its
+# input. It only sees the source attributes, such as the path.
+prefilter = '''
+matchesAny(attributes["path"], [
+    `(?:^|/)\.git/`,
+    `(?:^|/)\.jj/`,
+    `(?:^|/)\.cache/`,
+    `(?:^|/)\.mise/`,
+    `(?:^|/)inputs/`,
+    `(?:^|/)outputs/`,
+    `(?:^|/)__pycache__/`,
+    `(?:^|/)fnox\.local\.toml$`,
+    `(?:^|/)\.fnox\.local\.toml$`,
+])
+'''
+
+[extend]
+useDefault = true

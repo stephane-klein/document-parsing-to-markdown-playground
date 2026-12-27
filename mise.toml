@@ -3,11 +3,15 @@
 # Docling needs uv to lock and install its PyTorch CPU dependency graph.
 uvx = true
 
+[env]
+BETTERLEAKS_CONFIG = "{{config_root}}/.betterleaks.toml"
+
 [tools]
 python = "3.12"
 uv = "0.14.0"
 fnox = "1.54.0"
 pitchfork = "2.41.0"
+"aqua:betterleaks/betterleaks" = "2.0.2"
 "github:k1LoW/mo" = "1.8.2"
 
 [tools."pypi:docling"]
@@ -57,3 +61,19 @@ pitchfork list --json --project | jq -r '.[] | select(.name == "mo") | .proxy_ur
 [tasks.view-stop]
 description = "Stop the Markdown viewer"
 run = "pitchfork stop mo"
+
+[tasks.betterleaks-scan]
+description = "Scan the whole repository for leaked secrets"
+run = "betterleaks fs --no-banner \"{{config_root}}\""
+
+[tasks.betterleaks-check]
+description = "Scan the current change for leaked secrets"
+run = "jj diff --git --color never | betterleaks stdin --no-banner --redact --git-diff"
+
+[tasks.git-push-main]
+description = "Scan for leaked secrets and push the main bookmark"
+run = """
+set -euo pipefail
+mise run betterleaks-scan
+jj git push --bookmark main
+"""
