@@ -1,0 +1,8 @@
+# Ignore every input PDF and every output by default.
+/inputs/*
+/outputs/*
+
+# Creative Commons example books.
+# Uncomment and adapt these lines for each example book:
+# !/inputs/<book-slug>.pdf
+# !/outputs/<book-slug>/

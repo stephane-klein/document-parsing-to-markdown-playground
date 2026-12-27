@@ -32,6 +32,13 @@ may be compared later if the results call for it.
 The tools should run locally, without a generative LLM by default. A targeted
 LLM call remains possible for difficult cases.
 
+## Repository Layout
+
+- `inputs/` — source PDF books, not versioned. Two or three Creative Commons
+  books are listed as exceptions in `.gitignore` and versioned as examples.
+- `outputs/<book-slug>/<tool>/` — conversion outputs, not versioned, except
+  for the same Creative Commons books.
+
 ## Status
 
 The project has not started yet. This first commit only states the goal.

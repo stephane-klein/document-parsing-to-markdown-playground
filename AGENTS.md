@@ -38,6 +38,7 @@ This project uses **Jujutsu** (`jj`) for version control.
 - Do not commit input PDF files or the Markdown output of a conversion.
 - Two or three Creative Commons books are the exception. Their source PDF and
   converted Markdown are committed as examples for the project.
+- Declare these exceptions in `.gitignore`.
 
 ## Benchmark Rules
 
