@@ -206,7 +206,10 @@ def _find_call_span(markdown, norm_md, mapping, call, used_spans):
                     for start, end in used_spans
                 )
                 fragment = markdown[original_start:original_end]
-                if not overlap and re.fullmatch(r"[\d\s\u202f\u2009]+", fragment):
+                if not overlap and re.fullmatch(
+                    r"[\d\s\u202f\u2009\u00b9\u00b2\u00b3\u2070-\u2079]+",
+                    fragment,
+                ):
                     if (
                         original_start >= 5
                         and markdown[original_start - 5 : original_start] == "<sup>"
@@ -216,6 +219,43 @@ def _find_call_span(markdown, norm_md, mapping, call, used_spans):
                         original_end += 6
                     return original_start, original_end
                 search_from = position + 1
+    return None
+
+
+def _find_artifact_call_span(markdown, norm_md, mapping, call, used_spans):
+    before = call["before"]
+    after = call["after"]
+
+    before_lengths = sorted({len(before), 24, 18, 14, 10, 7, 5}, reverse=True)
+    after_lengths = sorted({len(after), 24, 18, 14, 10, 7, 5}, reverse=True)
+
+    for before_length in before_lengths:
+        if before_length > len(before):
+            continue
+        before_part = before[-before_length:] if before_length else ""
+        for after_length in after_lengths:
+            if after_length > len(after):
+                continue
+            after_part = after[:after_length] if after_length else ""
+            pattern = re.compile(
+                re.escape(before_part) + r"(?P<number>\d)" + re.escape(after_part)
+            )
+            for match in pattern.finditer(norm_md):
+                number_start = match.start("number")
+                number_end = match.end("number")
+                original_start = mapping[number_start]
+                original_end = mapping[number_end - 1] + 1
+                if markdown[original_start - 2 : original_start] != "^{":
+                    continue
+                original_start -= 2
+                if markdown[original_end : original_end + 1] == "}":
+                    original_end += 1
+                if any(
+                    not (original_end <= start or original_start >= end)
+                    for start, end in used_spans
+                ):
+                    continue
+                return original_start, original_end
     return None
 
 
@@ -271,8 +311,23 @@ def normalize_footnotes(markdown, calls, notes):
             continue
         span = _find_call_span(markdown, norm_md, mapping, call, used_spans)
         if span is None:
+            span = _find_artifact_call_span(
+                markdown, norm_md, mapping, call, used_spans
+            )
+        if span is None:
             continue
-        note = notes_by_number[number].pop(0)
+        call_page = call.get("page")
+        candidates = notes_by_number[number]
+        if call_page is None:
+            note = candidates.pop(0)
+        else:
+            best_index = min(
+                range(len(candidates)),
+                key=lambda index: abs(
+                    (candidates[index].get("page") or call_page) - call_page
+                ),
+            )
+            note = candidates.pop(best_index)
         used_spans.append(span)
         replacements.append(
             {
@@ -349,21 +404,11 @@ def normalize_footnotes(markdown, calls, notes):
         definitions_text = "\n\n".join(
             f"[^{note_id}]: {content}" for note_id, content in definitions
         )
-        insertion_point = None
         ordered_extractions = sorted(extracted_notes, key=lambda item: item[0])
-        if ordered_extractions:
-            insertion_point = ordered_extractions[0][0]
         for start, end, _replacement in reversed(ordered_extractions):
             work = work[:start] + work[end:]
 
-        if insertion_point is not None:
-            before = work[:insertion_point].rstrip()
-            after = work[insertion_point:].lstrip()
-            work = before + "\n\n" + definitions_text
-            if after:
-                work += "\n\n" + after
-        else:
-            work = work.rstrip() + "\n\n" + definitions_text
+        work = work.rstrip() + "\n\n" + definitions_text
         work = work.rstrip() + "\n"
         work = re.sub(r"\n{3,}", "\n\n", work)
 

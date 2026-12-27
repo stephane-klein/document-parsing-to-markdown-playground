@@ -231,6 +231,8 @@ class ParagraphContinuationProcessor(BaseProcessor):
                 block = page.get_block(block_id)
                 if block is None or block.removed or block.ignore_for_output:
                     continue
+                if block.block_type == BlockTypes.Footnote:
+                    continue
                 if previous is not None:
                     prev_page, prev_block = previous
                     if _is_page_continuation(
