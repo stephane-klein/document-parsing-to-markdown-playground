@@ -55,6 +55,7 @@ def apply_french_typography(text):
         ),
         (r"(\S)[ \t]*:(?!\d)", r"\1" + NO_BREAK_SPACE + ":"),
         (r"(\S)[ \t]*([%€])", r"\1" + NO_BREAK_SPACE + r"\2"),
+        (r"\b([Nn])\s+[Oo]\s+(\d+)", r"\1° \2"),
         (r"(?<=[A-Za-zÀ-ÖØ-öø-ÿŒœ])'(?=[A-Za-zÀ-ÖØ-öø-ÿŒœ])", "’"),
     ]
     for pattern, replacement in replacements:

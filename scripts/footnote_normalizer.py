@@ -23,6 +23,7 @@ def _normalize_char(char):
 
 
 _HTML_TAG_RE = re.compile(r"<[^>\n]{1,200}>")
+_MD_LINK_DEST_RE = re.compile(r"\]\([^)\n]*\)")
 
 
 def _iter_text_without_html_tags(text):
@@ -30,6 +31,11 @@ def _iter_text_without_html_tags(text):
     while index < len(text):
         if text[index] == "<":
             match = _HTML_TAG_RE.match(text, index)
+            if match:
+                index = match.end()
+                continue
+        if text[index] == "]":
+            match = _MD_LINK_DEST_RE.match(text, index)
             if match:
                 index = match.end()
                 continue
@@ -180,7 +186,9 @@ def _find_call_span(markdown, norm_md, mapping, call, used_spans):
     number = call["number"]
 
     before_lengths = sorted({len(before), 24, 18, 14, 10, 7, 5}, reverse=True)
-    after_lengths = sorted({len(after), 24, 18, 14, 10, 7, 5}, reverse=True)
+    after_lengths = sorted(
+        {len(after), 24, 18, 14, 10, 7, 5, 0}, reverse=True
+    )
 
     for before_length in before_lengths:
         if before_length > len(before):
@@ -217,6 +225,17 @@ def _find_call_span(markdown, norm_md, mapping, call, used_spans):
                     ):
                         original_start -= 5
                         original_end += 6
+                    if (
+                        original_start > 0
+                        and markdown[original_start - 1] == "["
+                        and markdown[original_end : original_end + 1] == "]"
+                    ):
+                        link_dest = re.match(
+                            r"\]\([^)\n]*\)", markdown[original_end:]
+                        )
+                        if link_dest:
+                            original_start -= 1
+                            original_end += link_dest.end()
                     return original_start, original_end
                 search_from = position + 1
     return None
@@ -261,12 +280,17 @@ def _find_artifact_call_span(markdown, norm_md, mapping, call, used_spans):
 
 def _strip_note_number(content, number):
     content = re.sub(r"^(?:\s*<span[^>]*></span>)+", "", content).lstrip()
-    plain = re.match(rf"^\s*{re.escape(number)}[.)]\s+", content)
+    content = re.sub(r"^#{1,6}\s*", "", content).lstrip()
+    link = re.match(r"^\[([^\]]*)\]\([^)]*\)\s*", content)
+    if link:
+        label = re.sub(r"<[^>]+>", "", link.group(1))
+        content = label + content[link.end():]
+    plain = re.match(rf"^\s*{re.escape(number)}[.)]\s*", content)
     if plain:
         return re.sub(
-            rf"^\s*{re.escape(number)}[.)]\s+", "", content, count=1
+            rf"^\s*{re.escape(number)}[.)]\s*", "", content, count=1
         )
-    linked = re.match(rf"^\[(\s*){re.escape(number)}[.)]\s+", content)
+    linked = re.match(rf"^\[(\s*){re.escape(number)}[.)]\s*", content)
     if linked:
         return "[" + content[linked.end() :]
     return content
@@ -303,9 +327,10 @@ def normalize_footnotes(markdown, calls, notes):
 
     used_spans = []
     replacements = []
+    matched_call_indices = set()
     norm_md, mapping = normalize_with_map(markdown)
 
-    for call in calls:
+    for call_index, call in enumerate(calls):
         number = str(call["number"])
         if not notes_by_number.get(number):
             continue
@@ -329,6 +354,7 @@ def normalize_footnotes(markdown, calls, notes):
             )
             note = candidates.pop(best_index)
         used_spans.append(span)
+        matched_call_indices.add(call_index)
         replacements.append(
             {
                 "id": str(len(replacements) + 1),
@@ -345,6 +371,36 @@ def normalize_footnotes(markdown, calls, notes):
         work = work[:start] + f"[^{replacement['id']}]" + work[end:]
 
     replacements_ascending = list(reversed(replacements))
+
+    link_pattern = re.compile(r"\[(\d+)\]\(#page-[^)\n]*\)")
+    link_replacements = []
+    for match in link_pattern.finditer(work):
+        number = match.group(1)
+        if not notes_by_number.get(number):
+            continue
+        note = notes_by_number[number].pop(0)
+        new_id = str(len(replacements_ascending) + len(link_replacements) + 1)
+        link_replacements.append(
+            {
+                "start": match.start(),
+                "end": match.end(),
+                "id": new_id,
+                "number": number,
+                "note": note,
+                "span": None,
+            }
+        )
+    for item in reversed(link_replacements):
+        work = work[: item["start"]] + f"[^{item['id']}]" + work[item["end"] :]
+    for item in link_replacements:
+        replacements_ascending.append(
+            {
+                "id": item["id"],
+                "number": item["number"],
+                "note": item["note"],
+                "span": None,
+            }
+        )
 
     tag_pattern = re.compile(r"<sup>\s*(\d+)\s*</sup>")
     tag_replacements = []
@@ -418,8 +474,8 @@ def normalize_footnotes(markdown, calls, notes):
         "converted": converted,
         "unmatched_calls": [
             call["number"]
-            for call in calls
-            if not any(item["number"] == str(call["number"]) for item in converted)
+            for index, call in enumerate(calls)
+            if index not in matched_call_indices
         ],
     }
     return work, report

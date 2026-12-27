@@ -15,8 +15,11 @@ from marker.processors.blockquote import BlockquoteProcessor
 from marker.processors.marginalia import MarginaliaProcessor
 from marker.scripts.convert_single import convert_single_cli
 
+from marker_inline_formatting import InlineFormattingProcessor
 from marker_processors import (
     ContinuationAwareMarginaliaProcessor,
+    EmbeddedPictureProcessor,
+    EpigraphAttributionProcessor,
     ImprovedBlockquoteProcessor,
     OrnamentSeparatorProcessor,
     ParagraphContinuationProcessor,
@@ -70,6 +73,51 @@ def _wrap_section_header_blockquote():
     SectionHeader.assemble_html = assemble_html
 
 
+def _wrap_fast_progress():
+    from marker.ocr.indra import IndraRecognitionPredictor
+
+    try:
+        from indra_ocr import Converter
+    except Exception:
+        return
+
+    progress = {"done": 0, "total": 0}
+    original_convert = IndraRecognitionPredictor.convert_pdf_pages
+    original_pdf_page = Converter.pdf_page
+
+    def convert_pdf_pages(self, filepath, page_ids, force_ocr=False):
+        total = len(page_ids)
+        progress.update(done=0, total=total)
+        print(
+            f"[marker] OCR: 0/{total} page(s)",
+            file=sys.stderr,
+            flush=True,
+        )
+        try:
+            return original_convert(
+                self, filepath, page_ids, force_ocr=force_ocr
+            )
+        finally:
+            progress.update(done=0, total=0)
+
+    def pdf_page(self, *args, **kwargs):
+        result = original_pdf_page(self, *args, **kwargs)
+        total = progress["total"]
+        if total:
+            progress["done"] += 1
+            done = progress["done"]
+            if done == total or done % 10 == 0 or total <= 20:
+                print(
+                    f"[marker] OCR: {done}/{total} page(s)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        return result
+
+    IndraRecognitionPredictor.convert_pdf_pages = convert_pdf_pages
+    Converter.pdf_page = pdf_page
+
+
 def _use_improved_processors():
     if "--processors" in sys.argv or "--converter_cls" in sys.argv:
         return
@@ -83,10 +131,11 @@ def _use_improved_processors():
     if use_llm:
         from marker_llm_quotes import ContextualBlockquoteProcessor
 
-    classes = []
+    classes = [EmbeddedPictureProcessor, InlineFormattingProcessor]
     for cls in PdfConverter.default_processors:
         if cls is BlockquoteProcessor:
             classes.append(ImprovedBlockquoteProcessor)
+            classes.append(EpigraphAttributionProcessor)
             if use_llm:
                 classes.append(ContextualBlockquoteProcessor)
         elif cls is MarginaliaProcessor:
@@ -187,7 +236,13 @@ def _normalize_markdown():
         "[marker] markdown: "
         f"{report['chapters_merged']} heading(s) merged, "
         f"{report['separators']} separator(s) converted, "
-        f"{report['superscripts_repaired']} superscript(s) repaired",
+        f"{report['superscripts_repaired']} superscript(s) repaired, "
+        f"{report['quoted_headings_bolded']} quoted heading(s) bolded, "
+        f"{report['uppercase_headings_lowercased']} uppercase heading(s) lowercased, "
+        f"{report['false_headings_demoted']} false heading(s) demoted, "
+        f"{report['leadin_labels_bolded']} lead-in label(s) bolded, "
+        f"{report['speaker_labels_bolded']} speaker label(s) bolded, "
+        f"{report['blockquote_paragraphs_merged']} blockquote paragraph(s) merged",
         file=sys.stderr,
         flush=True,
     )
@@ -294,14 +349,24 @@ def _write_llm_record():
 if __name__ == "__main__":
     from marker.schema.blocks.inlinemath import InlineMath
     from marker.schema.blocks.text import Text
+    from marker.schema.groups.list import ListGroup
 
     _wrap_blockquote_html(Text)
     _wrap_blockquote_html(InlineMath)
+    _wrap_blockquote_html(ListGroup)
     _wrap_section_header_blockquote()
+    _wrap_fast_progress()
     _use_improved_processors()
     try:
+        if len(sys.argv) > 1:
+            print(
+                f"[marker] converting {Path(sys.argv[1]).name}",
+                file=sys.stderr,
+                flush=True,
+            )
         convert_single_cli()
     finally:
+        print("[marker] post-processing", file=sys.stderr, flush=True)
         _normalize_footnotes()
         _normalize_markdown()
         _cleanup_markdown()

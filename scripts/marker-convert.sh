@@ -19,6 +19,7 @@ input_abs="$(realpath "$input")"
 slug="$(basename "$input" .pdf)"
 variant="${MARKER_OUTPUT_NAME:-marker}"
 output_abs="$root/outputs/$slug/$variant"
+mode="${MARKER_MODE:-fast}"
 
 marker_bin="$(command -v marker_single)"
 marker_python="$(sed -n '1s/^#!//p' "$marker_bin")"
@@ -28,5 +29,5 @@ mkdir -p "$output_abs"
 "$marker_python" "$root/scripts/marker_convert.py" "$input_abs" \
   --output_dir "$output_abs" \
   --output_format markdown \
-  --mode fast \
+  --mode "$mode" \
   "$@"

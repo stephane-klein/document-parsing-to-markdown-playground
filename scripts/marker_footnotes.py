@@ -31,11 +31,23 @@ class FootnoteCollectorProcessor(BaseProcessor):
             _width, page_height = pdf[page.page_id].get_size()
 
             for block in page.contained_blocks(
-                document, (BlockTypes.Text, BlockTypes.Footnote)
+                document,
+                (
+                    BlockTypes.Text,
+                    BlockTypes.Footnote,
+                    BlockTypes.SectionHeader,
+                ),
             ):
                 if block.ignore_for_output:
                     continue
-                text = clean_html_text(getattr(block, "html", None) or "")
+                text = clean_html_text(
+                    getattr(block, "html", None) or ""
+                )
+                if not text:
+                    try:
+                        text = clean_html_text(block.raw_text(document))
+                    except Exception:
+                        text = ""
                 if not text:
                     continue
                 points = block.polygon.polygon
@@ -61,12 +73,22 @@ class FootnoteCollectorProcessor(BaseProcessor):
         if body_height <= 0:
             return
 
+        last_note_by_page = {}
         for page, block, text, height in blocks:
             match = re.match(r"^\s*(\d+)[.)]\s+", text)
             if not match:
                 continue
+            number = int(match.group(1))
             is_labeled_footnote = block.block_type == BlockTypes.Footnote
-            if is_labeled_footnote or height <= 0.85 * body_height:
+            continues_sequence = (
+                last_note_by_page.get(page.page_id) == number - 1
+            )
+            if (
+                is_labeled_footnote
+                or height <= 0.85 * body_height
+                or continues_sequence
+            ):
+                last_note_by_page[page.page_id] = number
                 COLLECTED_NOTES.append(
                     {
                         "number": match.group(1),

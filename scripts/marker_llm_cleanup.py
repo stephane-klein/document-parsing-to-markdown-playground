@@ -15,7 +15,7 @@ import yaml
 
 from model_pricing import estimate_cost, load_pricing
 
-PROMPT_VERSION = "marker-llm-cleanup-v2"
+PROMPT_VERSION = "marker-llm-cleanup-v3"
 DEFAULT_ENDPOINT = "https://opencode.ai/zen/go/v1/chat/completions"
 DEFAULT_MODEL = "deepseek-v4.1-flash"
 DEFAULT_SESSION = "document-parsing-to-markdown-playground/0.1"
@@ -33,8 +33,9 @@ SYSTEM_PROMPT = (
     "repeated through the body. Keep all authorial content: prefaces, forewords, "
     "introductions, chapters, conclusions, postfaces, notes, bibliographies and "
     "appendices. Keep thematic breaks (`---`) inside the body: they mark section "
-    "breaks. Keep the first occurrence of a part title when it opens a real "
-    "part, and remove only later repeated running headers. "
+    "breaks. Keep every image block (`![...]`) inside the body: images are "
+    "extracted figures. Keep the first occurrence of a part title when it "
+    "opens a real part, and remove only later repeated running headers. "
     "Also extract bibliographic metadata from the filename hints and from the "
     "front and back blocks. "
     "Return JSON only, with keys metadata, drop_ranges, drop_block_ids and reason. "
@@ -326,6 +327,11 @@ def _select_drops(result, body_blocks):
     dropped = set()
     drop_ranges = result.get("drop_ranges") or []
     drop_ids = result.get("drop_block_ids") or []
+    image_ids = {
+        index
+        for index, block in enumerate(body_blocks)
+        if _block_type(block) == "image"
+    }
     if not isinstance(drop_ranges, list) or not isinstance(drop_ids, list):
         raise ValueError("drop_ranges and drop_block_ids must be lists")
     for item in drop_ranges:
@@ -347,6 +353,7 @@ def _select_drops(result, body_blocks):
         if _block_type(body_blocks[item]) == "separator":
             continue
         dropped.add(item)
+    dropped.difference_update(image_ids)
     if dropped and len(dropped) >= block_count:
         raise ValueError("the LLM response drops every block")
     return dropped

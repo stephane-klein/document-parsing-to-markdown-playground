@@ -59,8 +59,13 @@ def _clean_text(raw):
     return re.sub(r"\s+", " ", text).strip()[:1500]
 
 
-def _block_text(block):
+def _block_text(block, document=None):
     raw = getattr(block, "html", None) or getattr(block, "text", "") or ""
+    if not raw and document is not None:
+        try:
+            raw = block.raw_text(document)
+        except Exception:
+            raw = ""
     return _clean_text(raw)
 
 
@@ -75,7 +80,7 @@ def _ordered_blocks(document):
     return ordered
 
 
-def _window_for_zone(blocks, start, end):
+def _window_for_zone(blocks, start, end, document=None):
     indices = []
     for index in range(max(0, start - 3), start):
         indices.append(index)
@@ -98,7 +103,7 @@ def _window_for_zone(blocks, start, end):
                 "id": str(block.id),
                 "type": block.block_type.name,
                 "quoted": bool(getattr(block, "blockquote", False)),
-                "text": _block_text(block),
+                "text": _block_text(block, document),
             }
         )
     return window
@@ -330,7 +335,7 @@ def contextualize_quotes(document):
         return price
 
     for zone_no, (start, end) in enumerate(zones, 1):
-        window = _window_for_zone(blocks, start, end)
+        window = _window_for_zone(blocks, start, end, document)
         pages = _page_span(blocks, start, end)
         eligible = {
             entry["id"]

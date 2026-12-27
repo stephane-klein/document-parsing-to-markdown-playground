@@ -96,6 +96,26 @@ section and listed in the report.
 A PDF without bookmarks keeps the levels produced by Marker.
 The report then states that the outline is empty.
 
+## Marker text layer and images
+
+The `marker` and `marker-llm` tasks run Marker with `--mode fast`. On books
+with a PDF text layer, Marker reads that text; no external OCR server is
+needed. A project processor, `InlineFormattingProcessor`, reads font names
+and flags from the PDF spans and restores bold and italic formatting in the
+block HTML before rendering.
+
+Marker's layout pass often labels charts as tables and does not extract
+vector graphics. The project adds another non-default Marker processor,
+`EmbeddedPictureProcessor`, to `marker` and `marker-llm`. It reads embedded
+raster images from the PDF with `pypdfium2`, skips full-page scans and images
+smaller than 2 % of the page, removes overlapping text or table blocks,
+and keeps captions. Marker then saves each `Picture` block with its standard
+renderer. The processor prints a summary line such as
+`[marker] pictures: 3 extracted, 0 skipped`.
+
+This pass does not extract vector graphics. Tables remain Markdown or HTML
+text; Marker does not save table images.
+
 ## Status
 
 The project has not started yet. This first commit only states the goal.
