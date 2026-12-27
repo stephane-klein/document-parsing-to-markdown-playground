@@ -193,6 +193,32 @@ def _normalize_markdown():
     )
 
 
+def _cleanup_markdown():
+    if os.environ.get("MARKER_LLM_CLEANUP") != "1":
+        return
+
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    from marker_llm_cleanup import cleanup_markdown_file
+
+    input_path = sys.argv[1]
+    stem = Path(input_path).stem
+    markdown_path = Path(output_dir) / stem / f"{stem}.md"
+    if not markdown_path.exists():
+        return
+
+    try:
+        cleanup_markdown_file(markdown_path, input_path)
+    except Exception as error:
+        print(
+            f"[marker-llm] cleanup skipped: {error}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
 def _write_llm_record():
     if os.environ.get("MARKER_LLM_QUOTES") != "1":
         return
@@ -221,4 +247,5 @@ if __name__ == "__main__":
     finally:
         _normalize_footnotes()
         _normalize_markdown()
+        _cleanup_markdown()
         _write_llm_record()
