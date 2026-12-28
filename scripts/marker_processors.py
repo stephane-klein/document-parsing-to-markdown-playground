@@ -139,7 +139,16 @@ class ImprovedBlockquoteProcessor(BlockquoteProcessor):
         if text_width <= 0:
             return
 
-        for _page, page_blocks in blocks_by_page:
+        for page, page_blocks in blocks_by_page:
+            margin_tolerance = 0.02 * page.polygon.width
+            page_right_edges = [
+                block.polygon.x_end
+                for block in page_blocks
+                if block.polygon.x_start <= body_left + margin_tolerance
+            ]
+            page_body_right = (
+                max(page_right_edges) if page_right_edges else None
+            )
             candidates = set()
             strong = set()
             for block in page_blocks:
@@ -149,7 +158,17 @@ class ImprovedBlockquoteProcessor(BlockquoteProcessor):
                 if block.polygon.width < self.min_width_ratio * text_width:
                     continue
                 candidates.add(block.id)
-                if abs(block.polygon.x_end - body_right) <= self.right_tolerance * text_width:
+                right_matches = (
+                    abs(block.polygon.x_end - body_right)
+                    <= self.right_tolerance * text_width
+                )
+                if (
+                    page_body_right is not None
+                    and abs(block.polygon.x_end - page_body_right)
+                    <= self.right_tolerance * text_width
+                ):
+                    right_matches = True
+                if right_matches:
                     strong.add(block.id)
 
             quote_ids = set(strong)
@@ -176,8 +195,48 @@ class ImprovedBlockquoteProcessor(BlockquoteProcessor):
                     block.blockquote_level = 1
 
 
+def _document_body_margins(document: Document):
+    blocks_by_page = []
+    all_blocks = []
+    for page in document.pages:
+        page_blocks = []
+        for block in page.contained_blocks(
+            document, (BlockTypes.Text, BlockTypes.TextInlineMath)
+        ):
+            if block is None or block.removed or block.ignore_for_output:
+                continue
+            page_blocks.append(block)
+            all_blocks.append(block)
+        if page_blocks:
+            blocks_by_page.append((page, page_blocks))
+    if not all_blocks:
+        return None
+
+    left_counts = Counter(round(block.polygon.x_start) for block in all_blocks)
+    min_count = max(2, round(len(all_blocks) * 0.02))
+    common_lefts = [x for x, count in left_counts.items() if count >= min_count]
+    if not common_lefts:
+        return None
+    body_left = min(common_lefts)
+
+    right_edges = []
+    for page, page_blocks in blocks_by_page:
+        margin_tolerance = 0.02 * page.polygon.width
+        for block in page_blocks:
+            if block.polygon.x_start <= body_left + margin_tolerance:
+                right_edges.append(block.polygon.x_end)
+    if not right_edges:
+        return None
+
+    body_right = max(right_edges)
+    text_width = body_right - body_left
+    if text_width <= 0:
+        return None
+    return body_left, body_right, text_width
+
+
 class EpigraphAttributionProcessor(BaseProcessor):
-    """Recognise right-aligned attribution lines placed after an epigraph."""
+    """Recognise chapter epigraphs and their right-aligned attributions."""
 
     def __init__(self, config=None):
         super().__init__(config)
@@ -223,8 +282,156 @@ class EpigraphAttributionProcessor(BaseProcessor):
             return f"{prefix}{body.rstrip()} {extra}{suffix}"
         return (previous_html or "").rstrip() + " " + extra
 
+    @staticmethod
+    def _block_text(block):
+        return (clean_html_text(getattr(block, "html", None)) or "").strip()
+
+    @staticmethod
+    def _starts_with_quote(text):
+        return bool(text) and text[0] in "«“\"‘"
+
+    @staticmethod
+    def _ends_with_quote(text):
+        return bool(text) and text[-1] in "»”\"’"
+
+    @staticmethod
+    def _ignore_running_headers(document: Document):
+        top_blocks = []
+        counts = Counter()
+        for page in document.pages:
+            page_height = page.polygon.height or 1.0
+            for block in page.structure_blocks(document):
+                if block is None or block.removed:
+                    continue
+                if block.block_type not in (
+                    BlockTypes.SectionHeader,
+                    BlockTypes.PageHeader,
+                ):
+                    continue
+                if block.polygon.y_start > 0.15 * page_height:
+                    continue
+                if block.polygon.height > 0.08 * page_height:
+                    continue
+                text = EpigraphAttributionProcessor._block_text(block).lower()
+                key = re.sub(r"[\W_]+", "", text)
+                if not key:
+                    continue
+                top_blocks.append((block, key))
+                counts[key] += 1
+        for block, key in top_blocks:
+            if block.block_type == BlockTypes.SectionHeader and counts[key] >= 3:
+                block.ignore_for_output = True
+
     def __call__(self, document: Document):
         count = 0
+        self._ignore_running_headers(document)
+        margins = _document_body_margins(document)
+        if margins is not None:
+            body_left, body_right, text_width = margins
+            entries = []
+            for page in document.pages:
+                page_width = page.polygon.width or 1.0
+                page_height = page.polygon.height or 1.0
+                for block in page.structure_blocks(document):
+                    if block is None or block.removed or block.ignore_for_output:
+                        continue
+                    if block.block_type in (
+                        BlockTypes.PageHeader,
+                        BlockTypes.PageFooter,
+                    ):
+                        continue
+                    if block.block_type in (
+                        BlockTypes.Text,
+                        BlockTypes.TextInlineMath,
+                    ):
+                        if getattr(block, "html", None):
+                            entries.append((page, block))
+                    elif block.block_type == BlockTypes.SectionHeader:
+                        if (
+                            block.polygon.y_start <= 0.12 * page_height
+                            and block.polygon.width <= 0.5 * page_width
+                        ):
+                            continue
+                        entries.append(None)
+                    else:
+                        entries.append(None)
+
+            def is_epigraph_like(block):
+                width = block.polygon.width
+                if width < 0.2 * text_width or width > 0.92 * text_width:
+                    return False
+                return block.polygon.x_start >= body_left + 0.06 * text_width
+
+            def is_short_attribution_line(page, block):
+                page_height = page.polygon.height or 1.0
+                width = block.polygon.width
+                if width <= 0 or width > 0.85 * text_width:
+                    return False
+                if block.polygon.height > 0.06 * page_height:
+                    return False
+                return block.polygon.x_start > body_left + 0.25 * text_width
+
+            tolerance = max(4.0, 0.03 * text_width)
+            for index, entry in enumerate(entries):
+                if entry is None:
+                    continue
+                page, block = entry
+                if not is_short_attribution_line(page, block):
+                    continue
+
+                run = []
+                cursor = index - 1
+                while cursor >= 0:
+                    previous_entry = entries[cursor]
+                    if previous_entry is None:
+                        break
+                    previous_page, previous_block = previous_entry
+                    if not is_epigraph_like(previous_block):
+                        break
+                    run.append((previous_page, previous_block))
+                    cursor -= 1
+                if not run:
+                    continue
+                run.reverse()
+                if not self._starts_with_quote(
+                    self._block_text(run[0][1])
+                ):
+                    continue
+                if not self._ends_with_quote(
+                    self._block_text(run[-1][1])
+                ):
+                    continue
+                if not (
+                    abs(block.polygon.x_end - run[-1][1].polygon.x_end)
+                    <= tolerance
+                    or abs(block.polygon.x_end - body_right) <= tolerance
+                ):
+                    continue
+                for _, epigraph_block in run:
+                    if not getattr(epigraph_block, "blockquote", False):
+                        epigraph_block.blockquote = True
+                        epigraph_block.blockquote_level = 1
+
+                first_page_id = min(page.page_id for page, _ in run)
+                last_page_id = max(page.page_id for page, _ in run)
+                for run_page in document.pages:
+                    if not first_page_id <= run_page.page_id <= last_page_id:
+                        continue
+                    run_page_width = run_page.polygon.width or 1.0
+                    run_page_height = run_page.polygon.height or 1.0
+                    for run_block in run_page.structure_blocks(document):
+                        if run_block is None or run_block.removed:
+                            continue
+                        if run_block.block_type != BlockTypes.SectionHeader:
+                            continue
+                        if (
+                            run_block.polygon.y_start
+                            <= 0.12 * run_page_height
+                            and run_block.polygon.width
+                            <= 0.5 * run_page_width
+                        ):
+                            run_block.ignore_for_output = True
+
         for page in document.pages:
             blocks = [
                 block
@@ -244,18 +451,23 @@ class EpigraphAttributionProcessor(BaseProcessor):
 
             page_width = page.polygon.width or 1.0
             page_height = page.polygon.height or 1.0
-            wide_blocks = [
-                block
-                for block in text_blocks
-                if block.polygon.width >= 0.45 * page_width
-            ]
-            if not wide_blocks:
-                continue
-            body_right = max(block.polygon.x_end for block in wide_blocks)
-            body_left = min(block.polygon.x_start for block in wide_blocks)
-            text_width = body_right - body_left
-            if text_width <= 0:
-                continue
+            if margins is not None:
+                body_left, body_right, text_width = margins
+            else:
+                wide_blocks = [
+                    block
+                    for block in text_blocks
+                    if block.polygon.width >= 0.45 * page_width
+                ]
+                if not wide_blocks:
+                    continue
+                body_right = max(block.polygon.x_end for block in wide_blocks)
+                body_left = min(block.polygon.x_start for block in wide_blocks)
+                text_width = body_right - body_left
+                if text_width <= 0:
+                    continue
+
+            attribution_tolerance = max(4.0, 0.03 * text_width)
 
             for index, block in enumerate(blocks):
                 if block.block_type not in (
@@ -264,18 +476,6 @@ class EpigraphAttributionProcessor(BaseProcessor):
                 ):
                     continue
                 if not getattr(block, "html", None):
-                    continue
-                width = block.polygon.width
-                height = block.polygon.height
-                if width > 0.5 * text_width:
-                    continue
-                if height > 0.06 * page_height:
-                    continue
-                if abs(block.polygon.x_end - body_right) > max(
-                    4.0, 0.02 * text_width
-                ):
-                    continue
-                if block.polygon.x_start <= body_left + 0.25 * text_width:
                     continue
 
                 previous = None
@@ -293,7 +493,25 @@ class EpigraphAttributionProcessor(BaseProcessor):
                 ):
                     continue
 
-                if self._is_attribution_html(getattr(previous, "html", None)):
+                is_continuation = self._is_attribution_html(
+                    getattr(previous, "html", None)
+                )
+                width_limit = 0.6 if is_continuation else 0.5
+                if block.polygon.width > width_limit * text_width:
+                    continue
+                if block.polygon.height > 0.06 * page_height:
+                    continue
+                if not (
+                    abs(block.polygon.x_end - body_right)
+                    <= attribution_tolerance
+                    or abs(block.polygon.x_end - previous.polygon.x_end)
+                    <= attribution_tolerance
+                ):
+                    continue
+                if block.polygon.x_start <= body_left + 0.25 * text_width:
+                    continue
+
+                if is_continuation:
                     previous.html = self._append_html(
                         getattr(previous, "html", None),
                         getattr(block, "html", None),
@@ -318,6 +536,7 @@ class EpigraphAttributionProcessor(BaseProcessor):
 
 _TERMINAL_PUNCTUATION_RE = re.compile(r"[.!?…:][»”\"'’\)\]]*$|[»”]$")
 _HYPHEN_END_RE = re.compile(r"[^\W_][-‐—¬]\s*$")
+_PAGE_NUMBER_RE = re.compile(r"^[\s\-–—]*(?:\d{1,4}|[ivxlcdm]{1,6})[\s\-–—]*$")
 _PARAGRAPH_START_CHARS = "«(\"“‘'["
 
 
@@ -351,7 +570,7 @@ def _is_page_continuation(
         return False
     if block.block_type not in text_block_types:
         return False
-    if prev_page.page_id == page.page_id:
+    if page.page_id != prev_page.page_id + 1:
         return False
 
     prev_height = prev_page.polygon.height
@@ -359,7 +578,23 @@ def _is_page_continuation(
     if prev_height <= 0 or next_height <= 0:
         return False
     if prev_block.polygon.y_end < 0.8 * prev_height:
-        return False
+        has_footnote_below = False
+        if document is not None:
+            for block_id in prev_page.structure or []:
+                candidate = prev_page.get_block(block_id)
+                if candidate is None or candidate is prev_block:
+                    continue
+                if candidate.polygon.y_start < prev_block.polygon.y_end:
+                    continue
+                if candidate.block_type == BlockTypes.Footnote or (
+                    getattr(candidate, "ignore_for_output", False)
+                    and candidate.block_type
+                    in (BlockTypes.Text, BlockTypes.TextInlineMath)
+                ):
+                    has_footnote_below = True
+                    break
+        if not has_footnote_below or prev_block.polygon.y_end < 0.5 * prev_height:
+            return False
     if block.polygon.y_start > 0.2 * next_height:
         return False
 
@@ -367,8 +602,24 @@ def _is_page_continuation(
     next_text = _block_plain_text(block, document)
     if not prev_text or not next_text:
         return False
-    if _TERMINAL_PUNCTUATION_RE.search(prev_text):
+    if re.match(r"^\s*(?:\d+|[lI])[.)]\s+", next_text):
         return False
+    for candidate_block, candidate_text in (
+        (prev_block, prev_text),
+        (block, next_text),
+    ):
+        if candidate_block.block_type in (
+            BlockTypes.PageHeader,
+            BlockTypes.PageFooter,
+        ) and _PAGE_NUMBER_RE.match(candidate_text.strip()):
+            return False
+    next_stripped = next_text.lstrip(_PARAGRAPH_START_CHARS + " ")
+    if _TERMINAL_PUNCTUATION_RE.search(prev_text):
+        return bool(
+            prev_text.rstrip().endswith(":")
+            and next_stripped
+            and next_stripped[0].islower()
+        )
     return _starts_continuation(next_text)
 
 
@@ -718,8 +969,9 @@ class EmbeddedPictureProcessor(BaseProcessor):
 
     Marker's Indra layout pass often labels charts as Table or Text, and it
     does not extract vector graphics. This processor adds back the raster
-    images that are really present in the PDF, skips full-page scans and small
-    ornaments, and removes the overlapping OCR blocks that duplicated them.
+    images that are really present in the PDF. It skips images on OCR pages
+    (the scanned page itself), full-page scans and small ornaments. It also
+    removes the overlapping OCR blocks that duplicated them.
     """
 
     min_page_area_ratio: Annotated[
@@ -831,6 +1083,18 @@ class EmbeddedPictureProcessor(BaseProcessor):
                 pdf_page = pdf[page.page_id]
                 page_area = max(page.polygon.area, 1.0)
                 candidates = self._page_image_bboxes(pdf_page, page)
+
+                # On an OCR page, the embedded image is the scanned page
+                # itself. Extracting it would replace the OCR text with an
+                # image of the same text.
+                if any(
+                    getattr(block, "text_extraction_method", None)
+                    not in (None, "pdftext")
+                    for block in page.structure_blocks(document)
+                    if block is not None and not block.removed
+                ):
+                    self.skipped_count += len(candidates)
+                    continue
 
                 existing_image_blocks = [
                     block

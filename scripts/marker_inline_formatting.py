@@ -120,7 +120,11 @@ def _pdf_style_sequence(page, bbox):
                 name = (font.get("name") or "").lower()
                 flags = font.get("flags") or 0
                 bold = "bold" in name or bool(flags & (1 << 18))
-                italic = "ital" in name or bool(flags & (1 << 6))
+                italic = (
+                    "ital" in name
+                    or "oblique" in name
+                    or bool(flags & (1 << 6))
+                )
                 style = ("b" if bold else "") + ("i" if italic else "")
                 text = span.get("text") or ""
                 for char in text:
@@ -132,6 +136,65 @@ def _pdf_style_sequence(page, bbox):
                         chars.append(normalized)
                         styles.append(style)
     return chars, styles
+
+
+_TOKEN_RE = re.compile(r"\S+")
+
+
+def _token_ranges(chars):
+    text = "".join(chars)
+    return [
+        (match.start(), match.end(), match.group(0))
+        for match in _TOKEN_RE.finditer(text)
+    ]
+
+
+def _token_key(text):
+    return re.sub(r"[^a-z0-9']+", "", text)
+
+
+def _pdf_tokens(pdf_chars, pdf_styles):
+    tokens = []
+    for start, end, text in _token_ranges(pdf_chars):
+        key = _token_key(text)
+        if not key:
+            continue
+        significant = [
+            index
+            for index in range(start, end)
+            if pdf_chars[index].isalnum()
+        ]
+        if not significant:
+            significant = list(range(start, end))
+        bold_count = sum(
+            1 for index in significant if "b" in pdf_styles[index]
+        )
+        italic_count = sum(
+            1 for index in significant if "i" in pdf_styles[index]
+        )
+        threshold = 0.5 * len(significant)
+        style = ("b" if bold_count >= threshold else "") + (
+            "i" if italic_count >= threshold else ""
+        )
+        tokens.append({"key": key, "style": style})
+    return tokens
+
+
+def _html_tokens(html_chars, starts, ends):
+    tokens = []
+    for start, end, text in _token_ranges(html_chars):
+        key = _token_key(text)
+        if not key:
+            continue
+        tokens.append(
+            {
+                "key": key,
+                "start": starts[start],
+                "end": ends[end - 1],
+                "style": "",
+            }
+        )
+    return tokens
 
 
 def _apply_block_styles(block, page):
@@ -146,39 +209,63 @@ def _apply_block_styles(block, page):
     if not html_chars:
         return 0
 
+    html_tokens = _html_tokens(html_chars, starts, ends)
+    pdf_tokens = _pdf_tokens(pdf_chars, pdf_styles)
+    if not html_tokens or not pdf_tokens:
+        return 0
+
     matcher = SequenceMatcher(
-        None, html_chars, pdf_chars, autojunk=False
+        None,
+        [token["key"] for token in html_tokens],
+        [token["key"] for token in pdf_tokens],
+        autojunk=False,
     )
-    html_styles = [""] * len(html_chars)
     matched = 0
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag != "equal":
-            continue
-        matched += i2 - i1
-        for offset in range(i2 - i1):
-            style = pdf_styles[j1 + offset]
-            if style:
-                html_styles[i1 + offset] = style
+        if tag == "equal":
+            for offset in range(i2 - i1):
+                html_tokens[i1 + offset]["style"] = pdf_tokens[j1 + offset][
+                    "style"
+                ]
+            matched += i2 - i1
+        elif tag == "replace" and (i2 - i1) == (j2 - j1):
+            for offset in range(i2 - i1):
+                html_key = html_tokens[i1 + offset]["key"]
+                pdf_key = pdf_tokens[j1 + offset]["key"]
+                ratio = SequenceMatcher(
+                    None, html_key, pdf_key, autojunk=False
+                ).ratio()
+                if ratio < 0.6:
+                    continue
+                html_tokens[i1 + offset]["style"] = pdf_tokens[j1 + offset][
+                    "style"
+                ]
+                matched += 1
 
-    if not pdf_chars or matched < max(1, int(0.5 * len(pdf_chars))):
+    if matched < max(1, int(0.5 * min(len(html_tokens), len(pdf_tokens)))):
         return 0
+    if block.block_type == BlockTypes.Footnote and html_tokens:
+        first_text = html[
+            html_tokens[0]["start"] : html_tokens[0]["end"]
+        ].strip()
+        if re.fullmatch(r"(?:\d+|[lI])[.)]", first_text):
+            html_tokens[0]["style"] = ""
 
     runs = []
     index = 0
-    while index < len(html_chars):
-        if not html_styles[index]:
+    while index < len(html_tokens):
+        style = html_tokens[index]["style"]
+        if not style:
             index += 1
             continue
-        style = html_styles[index]
-        start = starts[index]
-        end = ends[index]
+        start = html_tokens[index]["start"]
+        end = html_tokens[index]["end"]
         cursor = index + 1
-        while cursor < len(html_chars):
-            if html_styles[cursor] != style:
-                break
-            if starts[cursor] > end:
-                break
-            end = max(end, ends[cursor])
+        while (
+            cursor < len(html_tokens)
+            and html_tokens[cursor]["style"] == style
+        ):
+            end = max(end, html_tokens[cursor]["end"])
             cursor += 1
         if html[start:end].strip():
             runs.append((start, end, style))
@@ -208,8 +295,6 @@ class InlineFormattingProcessor(BaseProcessor):
     def __call__(self, document):
         total = 0
         for page in document.pages:
-            if page.text_extraction_method == "surya":
-                continue
             for block in page.structure_blocks(document):
                 if (
                     block is None

@@ -93,8 +93,14 @@ A title wrapped on two lines is joined with a space.
 Headings that are not in the PDF outline are demoted below the current
 section and listed in the report.
 
-A PDF without bookmarks keeps the levels produced by Marker.
-The report then states that the outline is empty.
+When the PDF has no bookmarks, a Markdown normalization rule still merges a
+Roman part number with its title, for example `II - La monnaie`. It also sets
+the following section headings under that part to `###`. The outline report
+still states that the outline is empty.
+
+The Markdown normalization pass also promotes isolated short subtitle lines
+to `###` headings. It merges a subtitle wrapped on two lines when the first
+line ends with a colon and the second line starts in lowercase.
 
 ## Marker text layer and images
 
@@ -107,14 +113,58 @@ block HTML before rendering.
 Marker's layout pass often labels charts as tables and does not extract
 vector graphics. The project adds another non-default Marker processor,
 `EmbeddedPictureProcessor`, to `marker` and `marker-llm`. It reads embedded
-raster images from the PDF with `pypdfium2`, skips full-page scans and images
-smaller than 2 % of the page, removes overlapping text or table blocks,
-and keeps captions. Marker then saves each `Picture` block with its standard
-renderer. The processor prints a summary line such as
+raster images from the PDF with `pypdfium2`. It skips images on OCR pages,
+because those images are the scanned page itself. It also skips full-page
+scans and images smaller than 2 % of the page. It removes overlapping text or
+table blocks and keeps captions. Marker then saves each `Picture` block with
+its standard renderer. The processor prints a summary line such as
 `[marker] pictures: 3 extracted, 0 skipped`.
+
+`EpigraphAttributionProcessor` detects indented chapter epigraphs and turns
+them into blockquotes. It joins their right-aligned attribution lines behind
+`-- ` and normalizes all-uppercase author names.
+
+The footnote collector also follows a footnote that continues at the bottom of
+the next page. It removes those continuation blocks from the main text and
+joins them to the note definition.
+
+Marker sometimes merges a footnote definition into the end of a body block.
+The collector detects these inline definitions and splits them from the body
+before footnote matching. It also collects numbered footnotes near the bottom
+of a page when their font height is close to the body height.
+
+With `marker-llm`, a targeted LLM pass can resolve footnote calls that OCR
+recognition missed. The LLM receives the blocks around the note, then a wider
+window when the first attempt fails. It can match OCR variants such as an
+apostrophe for the call 1. When OCR dropped the call entirely, the LLM returns
+an anchor excerpt and the script inserts the call after it. The script checks
+each excerpt in the Markdown before changing the document, caches the response,
+and reports the result in `<book>_llm_footnotes.json`.
+
+The `marker-llm` task also compares Markdown table cells with the PDF text
+layer. When a row differs, a targeted LLM call receives the table and the page
+text and proposes cell fixes. The script accepts only candidate cells and
+validates the response before editing. It caches the response and writes the
+result to `<book>_llm_tables.json`.
 
 This pass does not extract vector graphics. Tables remain Markdown or HTML
 text; Marker does not save table images.
+
+## Validated renders and regression checks
+
+A validated Markdown render is copied into the ignored `validated/` directory.
+Run `mise run regression-save` to save every current `marker-llm` Markdown
+render. Run `mise run regression-check` to compare the current renders with
+the saved copies. The task prints a unified diff and exits with a non-zero
+status when a render changed.
+
+Pass part of a book name to limit either task to a few books:
+
+```sh
+mise run regression-check Graeber
+```
+
+Use `--variant marker` to save or check another output variant.
 
 ## Status
 

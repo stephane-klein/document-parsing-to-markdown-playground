@@ -1,6 +1,7 @@
 # Ignore every input PDF and every output by default.
 /inputs/*
 /outputs/*
+/validated/
 
 # Creative Commons example books.
 # Uncomment and adapt these lines for each example book:

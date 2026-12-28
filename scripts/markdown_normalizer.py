@@ -11,6 +11,13 @@ _ASTERISK_ORNAMENT_RE = re.compile(r"^(?:\\?\*[\s\\*]*)+$")
 _SUPERSCRIPT_ARTIFACT_RE = re.compile(r"\^\{3\.")
 _QUOTED_HEADING_RE = re.compile(r"^((?:>[ \t]*)+)#{1,6}[ \t]+(.+?)\s*$")
 _HEADING_RE = re.compile(r"^(#{1,6}[ \t]+)(.+?)\s*$")
+# Chapter numbers use I, V and X; a lone C or D is usually OCR noise.
+_NUMERAL_LINE_RE = re.compile(
+    r"^(#{1,6}[ \t]+)?([IVXivx]+)$"
+)
+_ATTRIBUTION_RE = re.compile(
+    r"^((?:>[ \t]*)+(?:<span[^>]*></span>\s*)*--\s+)(.+)$"
+)
 _LEADIN_LABEL_RE = re.compile(
     r"^((?:>[ \t]*)*)((?:<span[^>]*></span>)*)"
     r"((?:D[ée]finition|D[ée]monstration|Th[ée]or[èe]me|Proposition|Lemme|"
@@ -64,6 +71,34 @@ def _is_attribution_line(line):
     return content.startswith("-- ") or content.startswith("— ")
 
 
+def _normalize_attribution(content):
+    match = re.match(r"^([^,]+)(,.*)$", content)
+    if not match:
+        return content
+    author, rest = match.groups()
+    if not _is_mostly_uppercase(author):
+        return content
+    words = []
+    for token in author.split(" "):
+        letters = [char for char in token if char.isalpha()]
+        if len(letters) <= 2:
+            words.append(token)
+            continue
+        converted = []
+        seen_letter = False
+        for char in token:
+            if char.isalpha():
+                if not seen_letter:
+                    converted.append(char)
+                    seen_letter = True
+                else:
+                    converted.append(char.lower())
+            else:
+                converted.append(char)
+        words.append("".join(converted))
+    return " ".join(words) + rest
+
+
 def _merge_blockquote_paragraphs(lines):
     merged = []
     count = 0
@@ -107,6 +142,46 @@ def _is_isolated(lines, index):
     return before and after
 
 
+def _next_nonblank_index(lines, start):
+    index = start
+    while index < len(lines) and not lines[index].strip():
+        index += 1
+    return index
+
+
+def _is_long_plain_paragraph(line):
+    return _is_plain_paragraph(line) and len(line.strip()) >= 80
+
+
+def _strip_title_emphasis(line):
+    return re.sub(r"(?<!\\)\*+", "", line.strip())
+
+
+def _is_title_candidate(
+    text, allow_lowercase=False, allow_trailing_colon=False
+):
+    text = text.strip()
+    if not text or len(text) > 140:
+        return False
+    if not (
+        text[0].isupper() or (allow_lowercase and text[0].islower())
+    ):
+        return False
+    words = text.split()
+    if not 2 <= len(words) <= 16:
+        return False
+    forbidden_endings = ".!;,»…-"
+    if not allow_trailing_colon:
+        forbidden_endings += ":"
+    if text.endswith(tuple(forbidden_endings)):
+        return False
+    if any(character in text for character in "<>*[]|`.,=%/"):
+        return False
+    if text.count("(") != text.count(")"):
+        return False
+    return sum(1 for character in text if character.isalpha()) >= 6
+
+
 def _is_ornament(line):
     stripped = re.sub(r"(?:<span[^>]*></span>)+", "", line).strip()
     if stripped.startswith("#"):
@@ -138,9 +213,13 @@ def normalize_markdown(markdown):
         "false_headings_demoted": 0,
         "leadin_labels_bolded": 0,
         "speaker_labels_bolded": 0,
+        "sections_demoted": 0,
+        "subtitles_promoted": 0,
+        "attributions_normalized": 0,
         "blockquote_paragraphs_merged": 0,
     }
 
+    in_part = False
     index = 0
     while index < len(lines):
         line = lines[index]
@@ -165,6 +244,16 @@ def normalize_markdown(markdown):
             index += 1
             continue
 
+        attribution = _ATTRIBUTION_RE.match(line)
+        if attribution:
+            prefix, content = attribution.groups()
+            normalized_content = _normalize_attribution(content)
+            if normalized_content != content:
+                report["attributions_normalized"] += 1
+            result.append(prefix + normalized_content)
+            index += 1
+            continue
+
         quoted_heading = _QUOTED_HEADING_RE.match(line)
         if quoted_heading:
             prefix, title = quoted_heading.groups()
@@ -182,6 +271,42 @@ def normalize_markdown(markdown):
             report["separators"] += 1
             index += 1
             continue
+
+        numeral_match = _NUMERAL_LINE_RE.match(line.strip())
+        if numeral_match:
+            prefix = numeral_match.group(1) or ""
+            numeral = numeral_match.group(2).upper()
+            if _ROMAN_RE.match(numeral):
+                next_index = index + 1
+                while next_index < len(lines) and not lines[next_index].strip():
+                    next_index += 1
+                title_match = (
+                    re.match(r"^##[ \t]+(.+?)\s*$", lines[next_index])
+                    if next_index < len(lines)
+                    else None
+                )
+                if (
+                    title_match is not None
+                    and next_index > index + 1
+                    and _is_isolated(lines, index)
+                    and (
+                        next_index + 1 >= len(lines)
+                        or not lines[next_index + 1].strip()
+                    )
+                ):
+                    title = title_match.group(1).strip()
+                    result.append(f"## {numeral} - {_sentence_case(title)}")
+                    report["chapters_merged"] += 1
+                    in_part = True
+                    index = next_index + 1
+                    continue
+                if prefix == "## " and in_part:
+                    result.append("### " + numeral)
+                    report["sections_demoted"] += 1
+                else:
+                    result.append(prefix + numeral)
+                index += 1
+                continue
 
         heading = _HEADING_RE.match(line)
         if heading:
@@ -204,34 +329,78 @@ def normalize_markdown(markdown):
                 report["false_headings_demoted"] += 1
                 index += 1
                 continue
+            if in_part and prefix == "## ":
+                prefix = "### "
+                report["sections_demoted"] += 1
             result.append(prefix + title)
             index += 1
             continue
 
-        numeral_match = re.match(
-            r"^(?:##[ \t]+)?([IVXLCDMivxlcdm]+)$", line.strip()
-        )
-        if numeral_match:
-            next_index = index + 1
-            while next_index < len(lines) and not lines[next_index].strip():
-                next_index += 1
-            if (
-                next_index > index + 1
-                and next_index < len(lines)
-                and lines[next_index].startswith("## ")
-                and _is_isolated(lines, index)
-                and (
-                    next_index + 1 >= len(lines)
-                    or not lines[next_index + 1].strip()
+        if _is_isolated(lines, index):
+            stripped = _strip_title_emphasis(line)
+            plain_title = _is_plain_paragraph(line) or (
+                stripped != line.strip()
+                and _is_plain_paragraph(stripped)
+            )
+            if plain_title:
+                next_index = _next_nonblank_index(lines, index + 1)
+                next_title = (
+                    _strip_title_emphasis(lines[next_index])
+                    if next_index < len(lines)
+                    else ""
                 )
-            ):
-                numeral = numeral_match.group(1).upper()
-                if _ROMAN_RE.match(numeral):
-                    title = lines[next_index][3:].strip()
-                    result.append(f"## {numeral} - {_sentence_case(title)}")
-                    report["chapters_merged"] += 1
-                    index = next_index + 1
+                if (
+                    _is_title_candidate(stripped)
+                    and next_index < len(lines)
+                    and _is_long_plain_paragraph(next_title)
+                ):
+                    result.append(f"### {stripped}")
+                    report["subtitles_promoted"] += 1
+                    index += 1
                     continue
+                if (
+                    stripped.endswith(":")
+                    and _is_title_candidate(
+                        stripped, allow_trailing_colon=True
+                    )
+                ):
+                    second_index = _next_nonblank_index(lines, index + 1)
+                    second_title = (
+                        _strip_title_emphasis(lines[second_index])
+                        if second_index < len(lines)
+                        else ""
+                    )
+                    if (
+                        second_index > index + 1
+                        and second_index < len(lines)
+                        and _is_isolated(lines, second_index)
+                        and _is_title_candidate(
+                            second_title,
+                            allow_lowercase=True,
+                        )
+                        and second_title[0].islower()
+                    ):
+                        after_second = _next_nonblank_index(
+                            lines, second_index + 1
+                        )
+                        after_second_text = (
+                            _strip_title_emphasis(
+                                lines[after_second]
+                            )
+                            if after_second < len(lines)
+                            else ""
+                        )
+                        if (
+                            after_second < len(lines)
+                            and _is_long_plain_paragraph(
+                                after_second_text
+                            )
+                        ):
+                            title = f"{stripped} {second_title}"
+                            result.append(f"### {title}")
+                            report["subtitles_promoted"] += 1
+                            index = second_index + 1
+                            continue
 
         result.append(line)
         index += 1
