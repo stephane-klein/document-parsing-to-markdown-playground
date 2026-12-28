@@ -28,6 +28,7 @@ from page_client import (
     transcribe_book,
 )
 from page_links import linked_notes
+from page_review import write_review
 from page_text import is_scanned
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -187,6 +188,12 @@ def bench(args):
         f"suspect_pages={totals['suspect_pages']}, "
         f"input/page={average_in:.0f}, output/page={average_out:.0f}, "
         f"cost=${totals['cost_usd']:.4f} ({totals['cost_usd'] * 100:.2f} cents)"
+    )
+    write_review(
+        list_path,
+        _find_book_pdf,
+        ROOT,
+        log=lambda message: print(f"[page-review] {message}"),
     )
     return 1 if missing or error else 0
 
