@@ -1,19 +1,25 @@
 # document-parsing-to-markdown-playground
 
 This repository is a benchmark playground for document parsing tools.
-Its goal is to find a better way to convert PDF books to a clean Markdown
-corpus for [sklein-bibliography-corpus-indexer](https://github.com/stephane-klein/sklein-bibliography-corpus-indexer).
+It evaluates how these tools convert PDF books to a clean Markdown corpus for
+[sklein-bibliography-corpus-indexer](https://github.com/stephane-klein/sklein-bibliography-corpus-indexer).
 
-Today, the corpus uses [epub-to-markdown](https://github.com/stephane-klein/epub-to-markdown)
-to convert PDF books. That CLI rebuilds the structure from the PDF text layer.
-It does not extract images, and the result still needs cleanup. I want to
-review this strategy and test dedicated parsing tools, starting with
-[Docling](https://docling.ai).
+The corpus currently uses
+[epub-to-markdown](https://github.com/stephane-klein/epub-to-markdown) to
+convert PDF books. That CLI rebuilds the structure from the PDF text layer.
+It does not extract images, and the result still needs cleanup. This repository
+looks for a better conversion pipeline.
+
+Docling was the first tool tested. The working pipeline is now built on
+[Marker](https://github.com/datalab-to/marker) with project processors and
+normalization passes. The `mise run docling` task remains available for
+comparison.
 
 ## Goals
 
 A conversion is good when its Markdown output:
 
+- starts with YAML frontmatter that holds the book metadata;
 - uses one consistent style for the title, headings, quotes, footnotes and
   paragraphs;
 - contains no useless pages: cover, colophon, running headers and footers;
@@ -26,11 +32,15 @@ PDF books are the first target. EPUB books may join the benchmark for a tool
 that handles both formats well.
 
 The candidates come from the [Docling benchmarks](https://docling.ai/benchmarks/)
-list. Docling is the first tool to test. Other tools, such as MinerU or Marker,
-may be compared later if the results call for it.
+list. Other tools, such as MinerU, may be tested later if the results call for
+it.
 
-The tools should run locally, without a generative LLM by default. A targeted
-LLM call remains possible for difficult cases.
+The base conversion runs locally with Marker. The `marker` task runs the
+project processors and normalization passes without an LLM. The `marker-llm`
+task adds one LLM cleanup pass for editorial pages, running headers and
+metadata. It also adds targeted LLM calls for quotes, missing footnote calls
+and table cells. The project checks each proposal against the Markdown before
+it applies it. The validated renders come from `marker-llm`.
 
 ## Repository Layout
 
@@ -166,10 +176,42 @@ mise run regression-check Graeber
 
 Use `--variant marker` to save or check another output variant.
 
-## Status
+## Current status
 
-The project has not started yet. This first commit only states the goal.
-The benchmark protocol, the test scripts and the results will come later.
+The project is still exploratory. The benchmark protocol and the comparative
+results are not written yet, and no tool comparison is formalized. The
+conversion is still fragile. New books regularly reveal new defects, and
+finding and reporting them takes a lot of time. Many fixes are local repairs
+rather than general rules, so every render still needs a careful review.
+
+Docling was tested first and remains available with `mise run docling`. Work
+now focuses on Marker because it handles Markdown structure better for quotes,
+thematic breaks and footnotes, and its processor chain is easier to extend.
+Docling remains better at extracting figures and vector graphics out of the
+box.
+
+The Marker pipeline has two tasks:
+
+- `mise run marker` runs the local conversion and the project processors
+  without an LLM.
+- `mise run marker-llm` adds an LLM cleanup pass for editorial pages, running
+  headers and metadata, plus targeted LLM calls for quotes, missing footnote
+  calls and table cells. It produces the validated renders.
+
+The pipeline extracts raster images as separate files, restores bold and
+italic text, rebuilds epigraph attributions, joins split paragraphs and
+footnote continuations, restores the heading hierarchy from PDF bookmarks and
+applies French typography rules.
+
+Five books have a saved validated render in `validated/marker-llm/`.
+`mise run regression-check` compares current outputs with these baselines.
+
+Still open:
+
+- a formal benchmark protocol and comparative results;
+- a decision on the role of Docling in the final pipeline;
+- one Markdown file per book section;
+- EPUB conversion.
 
 ## Markdown Viewer
 
