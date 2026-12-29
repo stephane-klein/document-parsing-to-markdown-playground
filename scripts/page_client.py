@@ -21,7 +21,16 @@ from pathlib import Path
 import pypdfium2 as pdfium
 
 from model_pricing import estimate_cost
-from page_prompt import PROMPT_VERSION, RETRY_PREFIX, SYSTEM_PROMPT, USER_PREFIX
+from page_join import body_margins, text_lines
+from page_links import linked_notes
+from page_prompt import (
+    PROMPT_VERSION,
+    RETRY_PREFIX,
+    STRUCTURE_PREFIX,
+    SYSTEM_PROMPT,
+    USER_PREFIX,
+)
+from page_structure import note_lines, raised_numbers, structure_problems
 from page_text import (
     furniture_keys,
     is_scanned,
@@ -64,6 +73,9 @@ class PreparedBook:
     furniture: set
     counts: object
     scanned: bool
+    lines: list
+    margins: tuple
+    links: list
 
     @property
     def name(self):
@@ -104,10 +116,12 @@ def prepare_book(pdf_path):
     pdf = pdfium.PdfDocument(str(pdf_path))
     try:
         raw_pages = []
+        book_lines = []
         for index in range(len(pdf)):
             page = pdf[index]
             try:
                 raw_pages.append(page_text(page))
+                book_lines.append(text_lines(page))
             finally:
                 page.close()
         return PreparedBook(
@@ -117,6 +131,9 @@ def prepare_book(pdf_path):
             furniture=furniture_keys(raw_pages),
             counts=vocabulary(raw_pages),
             scanned=is_scanned(pdf),
+            lines=book_lines,
+            margins=body_margins(book_lines),
+            links=linked_notes(pdf),
         )
     except Exception:
         pdf.close()
@@ -286,6 +303,11 @@ def _transcribe_page(
     furniture,
     counts,
     scanned,
+    lines,
+    notes_area,
+    raised,
+    margin,
+    links,
     png_data_url,
     model,
     endpoint,
@@ -326,27 +348,51 @@ def _transcribe_page(
         kind, markdown = parse_reply(content)
         return kind, markdown, finish_reason
 
+    def structure_of(page_kind, page_markdown):
+        return structure_problems(
+            page_markdown,
+            page_kind,
+            lines,
+            notes_area,
+            raised,
+            margin,
+            links,
+            page,
+        )
+
     kind, markdown, finish_reason = attempt(base_text)
     differences = page_differences(raw, markdown, furniture)
     suspects = suspect_differences(differences, markdown, counts, scanned)
+    structure = structure_of(kind, markdown)
+    first_structure = list(structure)
     first_suspects = len(suspects)
     attempts = 1
-    if suspects:
-        lines = [
-            f'- after "{item["before"]}": the text layer has "{item["pdf"]}", '
-            f'the transcription has "{item["markdown"]}"'
-            for item in suspects
-        ]
-        retry_text = base_text + RETRY_PREFIX + "\n".join(lines)
+    if suspects or structure:
+        retry_text = base_text
+        if suspects:
+            lines_of_suspects = [
+                f'- after "{item["before"]}": the text layer has "{item["pdf"]}", '
+                f'the transcription has "{item["markdown"]}"'
+                for item in suspects
+            ]
+            retry_text += RETRY_PREFIX + "\n".join(lines_of_suspects)
+        if structure:
+            retry_text += STRUCTURE_PREFIX + "\n".join(
+                f"- {problem}" for problem in structure
+            )
         retry_kind, retry_markdown, retry_finish = attempt(retry_text)
         retry_differences = page_differences(raw, retry_markdown, furniture)
         retry_suspects = suspect_differences(
             retry_differences, retry_markdown, counts, scanned
         )
+        retry_structure = structure_of(retry_kind, retry_markdown)
         attempts = 2
-        if len(retry_suspects) < len(suspects):
+        first_total = len(suspects) + len(structure)
+        retry_total = len(retry_suspects) + len(retry_structure)
+        if len(retry_suspects) <= len(suspects) and retry_total < first_total:
             kind, markdown, finish_reason = retry_kind, retry_markdown, retry_finish
             differences, suspects = retry_differences, retry_suspects
+            structure = retry_structure
     if finish_reason == "length":
         suspects = list(suspects) + [
             {"kind": "truncated", "pdf": "", "markdown": "", "before": ""}
@@ -363,6 +409,8 @@ def _transcribe_page(
         "attempts": attempts,
         "differences": differences,
         "suspects": suspects,
+        "structure": structure,
+        "first_structure": first_structure,
         "finish_reason": finish_reason,
         "usage": total_usage,
         "cost_usd": round(total_cost, 6),
@@ -479,6 +527,12 @@ def transcribe_book(
                 page_number, path = todo[index]
                 index += 1
                 png_data_url = render_page_data_url(book.pdf, page_number, dpi)
+                page = book.pdf[page_number - 1]
+                try:
+                    notes_area = note_lines(page)
+                    raised = [] if book.scanned else raised_numbers(page)
+                finally:
+                    page.close()
                 future = executor.submit(
                     _transcribe_page,
                     page=page_number,
@@ -486,6 +540,11 @@ def transcribe_book(
                     furniture=book.furniture,
                     counts=book.counts,
                     scanned=book.scanned,
+                    lines=book.lines[page_number - 1],
+                    notes_area=notes_area,
+                    raised=raised,
+                    margin=book.margins[(page_number - 1) % 2],
+                    links=book.links,
                     png_data_url=png_data_url,
                     model=model,
                     endpoint=endpoint,

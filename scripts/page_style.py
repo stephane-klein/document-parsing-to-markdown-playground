@@ -6,7 +6,7 @@ import unicodedata
 from collections import Counter, defaultdict
 
 from page_join import find_line
-from page_text import join_line_hyphens, words
+from page_text import FORMULA_RE, join_line_hyphens, words
 
 _MAX_WORDS = 30
 _SHIFT = 36
@@ -40,6 +40,46 @@ def plain_ordinals(markdown):
         return match.group(1) + letters if letters in _RAISED else match.group(0)
 
     return _RAISED_RE.sub(replace, markdown)
+
+
+_DOLLAR_RE = re.compile(FORMULA_RE.pattern + r"|(?<!\\)\$", re.S)
+_TABLE_SEP_RE = re.compile(r"^\|(?:\s*:?-{3,}:?\s*\|)+\s*$")
+
+
+def escape_dollars(markdown):
+    """Write \\$ for a dollar amount. Leave the formulas between $ alone."""
+    return _DOLLAR_RE.sub(
+        lambda match: match.group(0) if len(match.group(0)) > 1 else "\\$", markdown
+    )
+
+
+def with_table_header(markdown):
+    """Give a header to a Markdown table that has none.
+
+    A table whose printed header is on the previous page arrives without a row
+    like |---|---|. The viewer then shows its lines as text. Add an empty header
+    row and this separator line.
+    """
+    lines = markdown.split("\n")
+    result, index = [], 0
+    while index < len(lines):
+        if not lines[index].lstrip().startswith("|"):
+            result.append(lines[index])
+            index += 1
+            continue
+        end = index
+        while end < len(lines) and lines[end].lstrip().startswith("|"):
+            end += 1
+        table = lines[index:end]
+        if len(table) < 2 or not _TABLE_SEP_RE.match(table[1].strip()):
+            columns = table[0].strip().strip("|").count("|") + 1
+            table = [
+                "|" + "|".join("  " for _ in range(columns)) + "|",
+                "|" + "|".join("---" for _ in range(columns)) + "|",
+            ] + table
+        result.extend(table)
+        index = end
+    return "\n".join(result)
 
 
 def _starts_with(line, letters):

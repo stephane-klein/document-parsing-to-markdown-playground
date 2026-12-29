@@ -9,6 +9,7 @@ from pathlib import Path
 import pypdfium2 as pdfium
 
 from page_figures import cut_figure, figure_boxes
+from page_style import escape_dollars, with_table_header
 
 PAGE_DPI = 110
 FIGURE_MARKER = "![](figure)"
@@ -92,6 +93,14 @@ def _page_markdown(entry, page_number, result, image_link, markdown):
     suspects = result.get("suspects") or []
     if suspects:
         lines += ["", "## Suspect words", "", _suspect_lines(suspects)]
+    structure = result.get("structure") or []
+    if structure:
+        lines += [
+            "",
+            "## Structure problems",
+            "",
+            "\n".join(f"- {problem}" for problem in structure),
+        ]
     lines += [
         "",
         f"## Page image ({PAGE_DPI} dpi)",
@@ -112,7 +121,7 @@ def _write_summary(review_dir, list_path, list_name, records, missing):
     for record in records:
         kind = record["entry"].get("type") or "unknown"
         if kind not in totals:
-            totals[kind] = {"pages": 0, "right": 0, "suspects": 0}
+            totals[kind] = {"pages": 0, "right": 0, "suspects": 0, "structure": 0}
             order.append(kind)
         totals[kind]["pages"] += 1
         if record["result"] is not None:
@@ -120,6 +129,8 @@ def _write_summary(review_dir, list_path, list_name, records, missing):
                 totals[kind]["right"] += 1
             if record["result"].get("suspects"):
                 totals[kind]["suspects"] += 1
+            if record["result"].get("structure"):
+                totals[kind]["structure"] += 1
 
     lines = [
         f"# Review summary — {list_name}",
@@ -130,28 +141,32 @@ def _write_summary(review_dir, list_path, list_name, records, missing):
         "",
         "## Totals by difficulty",
         "",
-        "| Difficulty | Pages | Kind right | Pages with suspect word |",
-        "|:-----------|------:|-----------:|------------------------:|",
+        "| Difficulty | Pages | Kind right | Pages with suspect word | "
+        "Pages with structure problem |",
+        "|:-----------|------:|-----------:|------------------------:|"
+        "-----------------------------:|",
     ]
     for kind in order:
         item = totals[kind]
         lines.append(
-            f"| {kind} | {item['pages']} | {item['right']} | {item['suspects']} |"
+            f"| {kind} | {item['pages']} | {item['right']} | {item['suspects']} | "
+            f"{item['structure']} |"
         )
     total_right = sum(item["right"] for item in totals.values())
     total_suspects = sum(item["suspects"] for item in totals.values())
+    total_structure = sum(item["structure"] for item in totals.values())
     lines.append(
         f"| **Total** | **{len(records)}** | **{total_right}** | "
-        f"**{total_suspects}** |"
+        f"**{total_suspects}** | **{total_structure}** |"
     )
     lines += [
         "",
         "## Pages",
         "",
         "| # | Difficulty | Book | Page | Kind | Expected kinds | Kind right | "
-        "Suspects | Review |",
+        "Suspects | Structure | Review |",
         "|--:|:-----------|:-----|-----:|:-----|:---------------|:-----------|"
-        "---------:|:-------|",
+        "---------:|----------:|:-------|",
     ]
     for record in records:
         entry = record["entry"]
@@ -163,17 +178,18 @@ def _write_summary(review_dir, list_path, list_name, records, missing):
             lines.append(
                 f"| {record['index']} | {entry.get('type', '')} | "
                 f"{entry.get('book', '')} | {page_number} | missing | {expected} | "
-                "no | 0 | missing |"
+                "no | 0 | 0 | missing |"
             )
             continue
         kind = result.get("kind", "")
         right = "yes" if kind in kinds else "no"
         suspects = len(result.get("suspects") or [])
+        structure = len(result.get("structure") or [])
         link = f"[{record['filename']}]({record['filename']})"
         lines.append(
             f"| {record['index']} | {entry.get('type', '')} | "
             f"{entry.get('book', '')} | {page_number} | {kind} | {expected} | "
-            f"{right} | {suspects} | {link} |"
+            f"{right} | {suspects} | {structure} | {link} |"
         )
     lines.append("")
     _write_text(review_dir / "00-summary.md", "\n".join(lines))
@@ -241,6 +257,7 @@ def write_review(list_path, find_pdf, root, log=None):
                     _save_image(page_image, images_dir / image_name)
                     markdown = result.get("markdown") or ""
                     markdown = _replace_figures(page, markdown, images_dir, stem)
+                    markdown = escape_dollars(with_table_header(markdown))
                 finally:
                     page.close()
                 content = _page_markdown(

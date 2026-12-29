@@ -7,6 +7,7 @@
 The `check` subcommand prints page counts, the book kind and the number of
 linked notes for every PDF in inputs/. It makes no model call.
 The `bench` subcommand transcribes a list of test pages.
+The `review` subcommand writes the review pages of a list, without any model call.
 """
 
 import argparse
@@ -79,14 +80,30 @@ def _benchmark_groups(list_path):
     return groups
 
 
-def bench(args):
-    list_path = Path(args.list)
+def _resolve_list_path(value):
+    list_path = Path(value)
     if not list_path.exists():
-        candidate = ROOT / args.list
+        candidate = ROOT / value
         if candidate.exists():
             list_path = candidate
     if not list_path.exists():
-        raise SystemExit(f"benchmark list not found: {args.list}")
+        raise SystemExit(f"benchmark list not found: {value}")
+    return list_path
+
+
+def review(args):
+    list_path = _resolve_list_path(args.list)
+    write_review(
+        list_path,
+        _find_book_pdf,
+        ROOT,
+        log=lambda message: print(f"[page-review] {message}"),
+    )
+    return 0
+
+
+def bench(args):
+    list_path = _resolve_list_path(args.list)
 
     try:
         groups = _benchmark_groups(list_path)
@@ -241,6 +258,12 @@ def main():
         help="Transcribe pages that already have a JSON file",
     )
     bench_parser.set_defaults(func=bench)
+    review_parser = subparsers.add_parser(
+        "review",
+        help="Write the review pages of a benchmark list, without any model call",
+    )
+    review_parser.add_argument("list", help="JSON list of test pages in benchmarks/")
+    review_parser.set_defaults(func=review)
     args = parser.parse_args()
     result = args.func(args)
     if isinstance(result, int):

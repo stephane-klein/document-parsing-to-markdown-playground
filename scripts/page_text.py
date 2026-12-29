@@ -111,6 +111,7 @@ def markdown_to_text(markdown):
     text = re.sub(r"<!--.*?-->", " ", markdown, flags=re.S)
     text = FORMULA_RE.sub(" ", text)
     text = re.sub(r"!\[([^\]]*)\]\([^)\n]*\)", r" \1 ", text)
+    text = re.sub(r"\[![A-Z]+\]", " ", text)
     text = text.replace("[^previous]:", " ")
     text = re.sub(r"\[\^([^\]]+)\]:?", r" \1 ", text)
     text = re.sub(r"\]\([^)\n]*\)", " ", text)

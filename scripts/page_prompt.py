@@ -1,6 +1,6 @@
 """Prompts for the vision model. Do not change them without a new measurement."""
 
-PROMPT_VERSION = "page-v3"
+PROMPT_VERSION = "page-v4"
 
 SYSTEM_PROMPT = """You transcribe one page of a printed book into Markdown. You receive the image of the page and the text layer of the PDF.
 
@@ -15,9 +15,11 @@ Words:
 Structure:
 - The first line of your answer is <!-- page: KIND -->. KIND is one of body, notes, bibliography, index, toc, cover, copyright, advertisement, blank. Use body when the page contains the text of the author.
 - Heading: # for a part or a chapter, ## for a section, ### for a subsection. A short title alone on its line is a heading, even when it is printed in italics.
-- Block quotation or epigraph: start every paragraph of it with >. The whole paragraph is taken from another person or another work. It is usually indented or printed in smaller letters. The first paragraph of the page can be the end of a quotation that started on the previous page: mark it too. A box written by the author is not a quotation.
-- Footnote call: [^n], where n is the printed number, letter or symbol. Text of a footnote or endnote: [^n]: text. Write the text of a note only when it is printed on this page. Indent the next paragraphs of the same note with four spaces.
-- When the notes at the bottom of the page start with the end of a note from the previous page, write this end as [^previous]: text.
+- Block quotation or epigraph: start every paragraph of it with >. The whole paragraph is taken from another person or another work. It is usually indented or printed in smaller letters. The first paragraph of the page can be the end of a quotation that started on the previous page: mark it too.
+- A whole article or letter that the author reproduces, set in from the margin, is a block quotation too. Start every paragraph of it with >, and write its title in bold inside the quotation.
+- Callout, a box written by the author: it is a text of the author inside a frame, sometimes with a title such as « Encadré : … » in bold on its first line. Start every paragraph of it with >, and write > [!NOTE] alone on the first line. Do not use [!NOTE] for a quotation or for a list. When the first text of the page is the end of a callout that started on the previous page, write it as a callout too.
+- Footnote call: [^n], where n is the printed number, letter or symbol. A small number or letter printed above the line after a word is a call: write [^13] or [^a], never a plain 13 and never a raised character. The end of an ordinal and the exponent of a formula are not calls. Text of a footnote or endnote: [^n]: text. Write the text of a note only when it is printed on this page. Indent the next paragraphs of the same note with four spaces.
+- All the text below the short rule at the bottom of the page belongs to the notes. When it starts without a note number, it is the end of a note from the previous page, even when it has several paragraphs: write it as [^previous]: text, and indent its next paragraphs with four spaces.
 - Italics: *text*. Bold: **text**. Mark only the words that are printed so.
 - List: - item, or 1. item.
 - Table: a Markdown table. When a cell covers several rows or columns, write its text once and leave the other cells empty.
@@ -31,6 +33,12 @@ USER_PREFIX = "Text layer of the PDF:\n\n"
 # Not measured yet. Used only when the word check finds a suspect word.
 RETRY_PREFIX = (
     "\n\nA first transcription differs from the text layer at the places below. "
+    "Look at each place in the image. Then transcribe the whole page again.\n"
+)
+
+# Not measured yet. Used only when structure_problems() finds a problem.
+STRUCTURE_PREFIX = (
+    "\n\nA first transcription has the structure problems below. "
     "Look at each place in the image. Then transcribe the whole page again.\n"
 )
 
