@@ -8,6 +8,7 @@ The `check` subcommand prints page counts, the book kind and the number of
 linked notes for every PDF in inputs/. It makes no model call.
 The `bench` subcommand transcribes a list of test pages.
 The `review` subcommand writes the review pages of a list, without any model call.
+The `test` subcommand runs the page assembly tests.
 """
 
 import argparse
@@ -89,6 +90,16 @@ def _resolve_list_path(value):
     if not list_path.exists():
         raise SystemExit(f"benchmark list not found: {value}")
     return list_path
+
+
+def test(args):
+    import unittest
+
+    suite = unittest.defaultTestLoader.discover(
+        str(ROOT / "tests"), pattern="test_page_assembly.py"
+    )
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    return 0 if result.wasSuccessful() else 1
 
 
 def review(args):
@@ -264,6 +275,11 @@ def main():
     )
     review_parser.add_argument("list", help="JSON list of test pages in benchmarks/")
     review_parser.set_defaults(func=review)
+    test_parser = subparsers.add_parser(
+        "test",
+        help="Run the tests of the page assembly",
+    )
+    test_parser.set_defaults(func=test)
     args = parser.parse_args()
     result = args.func(args)
     if isinstance(result, int):
