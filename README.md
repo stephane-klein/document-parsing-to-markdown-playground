@@ -60,7 +60,7 @@ or do not match, one model call finds the levels from the table of contents.
 Use these other tasks:
 
 - `mise run page-assemble "inputs/<book>.pdf"` assembles the pages again. It
-  does not transcribe them again.
+  also writes the sections again. It does not transcribe the pages again.
 - `mise run page-test` runs the tests of the assembly.
 
 The default budget of a run is 25 cents of usage. Change it with
@@ -70,6 +70,29 @@ with the missing pages.
 The conversion also writes `report.json` and a `review/` directory. They list
 the pages that need a human check. The word check can give false alarms, mostly on
 scanned books.
+
+### Section files
+
+The conversion also writes one file per section in
+`outputs/<book>/page-llm/sections/`. It cuts the book at each `##` heading. When
+a section has more than 15,000 words, it also cuts at each `###` heading.
+
+Each file can be read alone:
+
+- The frontmatter gives the section title, the book title, the order and the
+  language. It also gives the part when a long section was cut.
+- The section title is the only heading of level 1.
+- The file contains the notes that it calls. Their numbers start at 1.
+- A note without a call goes to the section it probably comes from. It keeps a
+  label such as `[^p90-3]`: page 90, printed number 3.
+
+The code does not change the text of a note. So an "op. cit." can point to a book
+that is cited in another file. `report.json` lists these notes in
+`sections.distant_references`, with the probable full reference. It also gives
+the note number of the whole book for each new number.
+
+The conversion stops with an error if a word is lost, or if a call and its note
+are not in the same file.
 
 ## Repository Layout
 
@@ -207,7 +230,6 @@ Known limits of `page-llm`:
 Still open:
 
 - a formal benchmark protocol and comparative results;
-- one Markdown file per book section;
 - EPUB conversion.
 
 ## Markdown Viewer

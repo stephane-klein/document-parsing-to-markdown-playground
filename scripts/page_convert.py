@@ -41,6 +41,7 @@ from page_client import (
 )
 from page_links import linked_notes
 from page_review import write_book_review, write_review
+from page_sections import write_sections
 from page_text import is_scanned, markdown_to_text, words
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -256,6 +257,7 @@ def _book_paths(pdf_path):
         "pages": base / "pages",
         "images": base / "images",
         "review": base / "review",
+        "sections": base / "sections",
         "markdown": base / f"{stem}.md",
         "report": base / "report.json",
     }
@@ -593,6 +595,11 @@ def _finish_book(
     duration = (
         round(time.perf_counter() - started_at, 2) if started_at is not None else 0.0
     )
+    section_files, sections_report = write_sections(
+        markdown,
+        assembly_report.get("headings") or [],
+        assembly_report.get("note_pairs") or [],
+    )
     report = {
         "book": Path(pdf_path).name,
         "title": title,
@@ -636,6 +643,7 @@ def _finish_book(
             "book_title": outline_report.get("book_title"),
         },
         "page_headings": page_headings_report,
+        "sections": sections_report,
         "transcription_cost_usd": round(transcription_cost, 6),
         "cleanup_cost_usd": round(cleanup_cost, 6),
         "page_headings_cost_usd": round(headings_cost, 6),
@@ -646,6 +654,10 @@ def _finish_book(
     }
     _write_text_atomic(paths["markdown"], markdown)
     _write_json_atomic(paths["report"], report)
+    for old in paths["sections"].glob("*.md"):
+        old.unlink()
+    for name, content in section_files.items():
+        _write_text_atomic(paths["sections"] / name, content)
     write_book_review(
         prepared.pdf,
         records,
@@ -664,6 +676,7 @@ def _finish_book(
     print(
         f"[page-llm] {Path(pdf_path).stem}: {len(records)} pages, "
         f"{report['pages']['kept']} kept, "
+        f"{len(section_files)} sections, "
         f"outline {matched_count}/{outline_entries} ({level_note}), "
         f"cost ${report['estimated_cost_usd']:.4f} "
         f"({report['estimated_cost_usd'] * 100:.2f} cents), "
