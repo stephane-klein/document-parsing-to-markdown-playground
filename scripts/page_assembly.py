@@ -1235,7 +1235,9 @@ def _count_tokens(text):
     text = re.sub(r"<sup>[^<]*</sup>", " ", text)
     text = _SUPERSCRIPTS_RE.sub("", text)
     plain = markdown_to_text(text)
-    return words(plain.lower())
+    plain = unicodedata.normalize("NFKD", plain.lower())
+    plain = "".join(char for char in plain if not unicodedata.combining(char))
+    return words(plain)
 
 
 def _word_counter(text):
