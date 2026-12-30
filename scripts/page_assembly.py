@@ -17,6 +17,7 @@ from page_join import (
     body_margins,
     book_words,
     continues_quotation,
+    find_block,
     join_texts,
     same_paragraph,
 )
@@ -508,6 +509,8 @@ def _collect_notes(pages, counts, report, adjustments=None):
                 if list_notes:
                     for note in list_notes:
                         note.kind = page.kind
+                        if adjustments is not None:
+                            adjustments.append((f"{note.label}.", ""))
                     page_notes.extend(list_notes)
                     continue
             kept_blocks.append(block)
@@ -653,6 +656,15 @@ def _scan_calls(pages, notes, report):
             note.matched = True
             note.new_label = str(new_number)
             replacements[call_index] = f"[^{new_number}]"
+            report["note_pairs"].append(
+                {
+                    "call_page": occurrence["page"],
+                    "number": occurrence["label"],
+                    "note_page": note.page,
+                    "note_label": note.label,
+                    "new_number": new_number,
+                }
+            )
         elif occurrence["kind"] == "explicit":
             replacements[call_index] = f"<sup>{occurrence['label']}</sup>"
             report["unmatched_calls"].append(
@@ -728,6 +740,10 @@ def _apply_style_to_heading(text, forms):
 def _quote_heading_to_bold(paragraph, forms):
     match = re.match(r"^(#{1,6})\s+(.*)$", paragraph.strip())
     if not match:
+        bold = re.fullmatch(r"\*\*([^*]+)\*\*", paragraph.strip())
+        if bold:
+            title = heading_case(bold.group(1).strip(), forms)
+            return f"**{title}**"
         return paragraph
     title = heading_case(match.group(2).strip(), forms)
     if title.startswith("**") and title.endswith("**"):
@@ -914,17 +930,21 @@ def _is_caption(block):
     return bool(_CAPTION_RE.match(plain))
 
 
+def _quote_offset(lines, block, margin):
+    if block.kind in ("quote", "callout") and block.paragraphs:
+        offset = block_offset(lines, markdown_to_text(block.paragraphs[-1]), margin)
+        if offset is not None:
+            return offset
+    return block_offset(lines, _plain_block(block), margin)
+
+
 def join_pages(pages, lines_by_page, counts, margins, report, adjustments=None):
     """Pass 5: join paragraphs, quotes, callouts, tables and figures."""
     pages = [page for page in pages if page.blocks or page.markdown]
-    for index in range(len(pages)):
-        left_page = None
-        for previous in range(index - 1, -1, -1):
-            if pages[previous].blocks:
-                left_page = pages[previous]
-                break
+    for index in range(1, len(pages)):
+        left_page = pages[index - 1]
         right_page = pages[index]
-        if left_page is None or not right_page.blocks:
+        if not left_page.blocks or not right_page.blocks:
             continue
         left_blocks = left_page.blocks
         right_blocks = right_page.blocks
@@ -938,51 +958,93 @@ def join_pages(pages, lines_by_page, counts, margins, report, adjustments=None):
         margin_right = margins[(right_page.number - 1) % 2]
 
         def offset_of(block):
-            offset = block_offset(lines_left, _plain_block(block), margin_left)
+            offset = _quote_offset(lines_left, block, margin_left)
             if offset is None:
                 report["missing_offsets"].append(left_page.number)
             return offset
 
-        # Rule: ordinary quotation followed by a paragraph on the next page.
-        if A.kind == "quote" and B.kind == "paragraph":
+        def record_join(old, new):
+            if adjustments is not None:
+                adjustments.append((old, new))
+
+        # Rule: ordinary quotation continues on the next page.
+        if A.kind == "quote":
             quote_offset = offset_of(A)
-            if quote_offset is not None and continues_quotation(
-                lines_right,
-                markdown_to_text(B.text),
-                margin_right,
-                quote_offset,
-            ):
-                converted = []
-                while right_blocks and right_blocks[0].kind == "paragraph":
-                    candidate = right_blocks[0]
-                    if converted and not continues_quotation(
-                        lines_right,
-                        markdown_to_text(candidate.text),
-                        margin_right,
-                        quote_offset,
-                    ):
-                        break
-                    converted.append(candidate.text)
-                    right_blocks.pop(0)
-                for number, text in enumerate(converted):
-                    if number == 0 and A.paragraphs and same_paragraph(
-                        lines_left,
-                        markdown_to_text(A.paragraphs[-1]),
-                        lines_right,
-                        markdown_to_text(text),
-                    ):
-                        joined = join_texts(A.paragraphs[-1], text, counts)
-                        if adjustments is not None:
-                            adjustments.append((f"{A.paragraphs[-1]}\n{text}", joined))
-                        A.paragraphs[-1] = joined
-                    else:
-                        A.paragraphs.append(text)
-                report["extended_quotes"].append(
-                    {"from": left_page.number, "to": right_page.number}
-                )
+            if B.kind == "paragraph":
+                if quote_offset is not None and continues_quotation(
+                    lines_right,
+                    markdown_to_text(B.text),
+                    margin_right,
+                    quote_offset,
+                ):
+                    converted = []
+                    while right_blocks and right_blocks[0].kind == "paragraph":
+                        candidate = right_blocks[0]
+                        if converted and not continues_quotation(
+                            lines_right,
+                            markdown_to_text(candidate.text),
+                            margin_right,
+                            quote_offset,
+                        ):
+                            break
+                        converted.append(candidate.text)
+                        right_blocks.pop(0)
+                    if converted:
+                        if A.paragraphs and same_paragraph(
+                            lines_left,
+                            markdown_to_text(A.paragraphs[-1]),
+                            lines_right,
+                            markdown_to_text(converted[0]),
+                        ):
+                            joined = join_texts(A.paragraphs[-1], converted[0], counts)
+                            record_join(f"{A.paragraphs[-1]}\n{converted[0]}", joined)
+                            A.paragraphs.pop()
+                            if not A.paragraphs:
+                                left_blocks.pop()
+                            converted[0] = joined
+                        right_blocks.insert(0, Block("quote", paragraphs=converted))
+                        report["extended_quotes"].append(
+                            {"from": left_page.number, "to": right_page.number}
+                        )
+                    continue
+            elif B.kind == "quote" and B.paragraphs:
+                changed = False
+                if same_paragraph(
+                    lines_left,
+                    markdown_to_text(A.paragraphs[-1]),
+                    lines_right,
+                    markdown_to_text(B.paragraphs[0]),
+                ):
+                    joined = join_texts(A.paragraphs[-1], B.paragraphs[0], counts)
+                    record_join(f"{A.paragraphs[-1]}\n{B.paragraphs[0]}", joined)
+                    A.paragraphs.pop()
+                    if not A.paragraphs:
+                        left_blocks.pop()
+                    B.paragraphs[0] = joined
+                    changed = True
+                if quote_offset is not None:
+                    moved = []
+                    while len(right_blocks) > 1 and right_blocks[1].kind == "paragraph":
+                        candidate = right_blocks[1]
+                        if not continues_quotation(
+                            lines_right,
+                            markdown_to_text(candidate.text),
+                            margin_right,
+                            quote_offset,
+                        ):
+                            break
+                        moved.append(candidate.text)
+                        right_blocks.pop(1)
+                    if moved:
+                        B.paragraphs.extend(moved)
+                        changed = True
+                if changed:
+                    report["extended_quotes"].append(
+                        {"from": left_page.number, "to": right_page.number}
+                    )
                 continue
 
-        # Rule: callout followed by a paragraph or a quotation on the next page.
+        # Rule: callout continues on the next page.
         if A.kind == "callout" and B.kind in ("paragraph", "quote", "callout"):
             quote_offset = offset_of(A)
             if quote_offset is not None:
@@ -1000,33 +1062,55 @@ def join_pages(pages, lines_by_page, counts, margins, report, adjustments=None):
                         quote_offset,
                     )
                 if starts_callout:
-                    moved = []
-                    if B.kind in ("quote", "callout"):
-                        moved.extend(B.paragraphs)
-                    else:
-                        moved.append(B.text)
-                    right_blocks.pop(0)
-                    while right_blocks and right_blocks[0].kind == "paragraph":
-                        candidate = right_blocks[0]
-                        if not continues_quotation(
-                            lines_right,
-                            markdown_to_text(candidate.text),
-                            margin_right,
-                            quote_offset,
-                        ):
-                            break
-                        moved.append(candidate.text)
+                    if B.kind == "callout":
+                        while len(right_blocks) > 1 and right_blocks[1].kind == "paragraph":
+                            candidate = right_blocks[1]
+                            if not continues_quotation(
+                                lines_right,
+                                markdown_to_text(candidate.text),
+                                margin_right,
+                                quote_offset,
+                            ):
+                                break
+                            B.paragraphs.append(candidate.text)
+                            right_blocks.pop(1)
+                    elif B.kind == "quote":
+                        moved = list(B.paragraphs)
                         right_blocks.pop(0)
-                    A.paragraphs.extend(moved)
+                        while right_blocks and right_blocks[0].kind == "paragraph":
+                            candidate = right_blocks[0]
+                            if not continues_quotation(
+                                lines_right,
+                                markdown_to_text(candidate.text),
+                                margin_right,
+                                quote_offset,
+                            ):
+                                break
+                            moved.append(candidate.text)
+                            right_blocks.pop(0)
+                        right_blocks.insert(0, Block("callout", paragraphs=moved))
+                    else:
+                        moved = []
+                        while right_blocks and right_blocks[0].kind == "paragraph":
+                            candidate = right_blocks[0]
+                            if moved and not continues_quotation(
+                                lines_right,
+                                markdown_to_text(candidate.text),
+                                margin_right,
+                                quote_offset,
+                            ):
+                                break
+                            moved.append(candidate.text)
+                            right_blocks.pop(0)
+                        right_blocks.insert(0, Block("callout", paragraphs=moved))
+                    if right_page.number not in report["callout_pages"]:
+                        report["callout_pages"].append(right_page.number)
                     report["extended_callouts"].append(
                         {"from": left_page.number, "to": right_page.number}
                     )
-                    report["pages_joined"].append(
-                        {"from": left_page.number, "to": right_page.number, "kind": "callout"}
-                    )
                     continue
 
-        # Rule: two paragraphs, or two ordinary quotations.
+        # Rule: two paragraphs.
         if A.kind == "paragraph" and B.kind == "paragraph":
             if same_paragraph(
                 lines_left,
@@ -1035,31 +1119,11 @@ def join_pages(pages, lines_by_page, counts, margins, report, adjustments=None):
                 markdown_to_text(B.text),
             ):
                 joined = join_texts(A.text, B.text, counts)
-                if adjustments is not None:
-                    adjustments.append((f"{A.text}\n{B.text}", joined))
-                A.text = joined
-                right_blocks.pop(0)
+                record_join(f"{A.text}\n{B.text}", joined)
+                left_blocks.pop()
+                B.text = joined
                 report["pages_joined"].append(
                     {"from": left_page.number, "to": right_page.number, "kind": "paragraph"}
-                )
-                continue
-        if A.kind == "quote" and B.kind == "quote":
-            if same_paragraph(
-                lines_left,
-                markdown_to_text(A.paragraphs[-1]),
-                lines_right,
-                markdown_to_text(B.paragraphs[0]),
-            ):
-                joined = join_texts(A.paragraphs[-1], B.paragraphs[0], counts)
-                if adjustments is not None:
-                    adjustments.append(
-                        (f"{A.paragraphs[-1]}\n{B.paragraphs[0]}", joined)
-                    )
-                A.paragraphs[-1] = joined
-                A.paragraphs.extend(B.paragraphs[1:])
-                right_blocks.pop(0)
-                report["pages_joined"].append(
-                    {"from": left_page.number, "to": right_page.number, "kind": "quote"}
                 )
                 continue
 
@@ -1074,11 +1138,10 @@ def join_pages(pages, lines_by_page, counts, margins, report, adjustments=None):
                 if not _row_is_empty(header) and not _rows_equal(header, left_lines[0]):
                     extra.append(header)
                 elif not _row_is_empty(header):
-                    if adjustments is not None:
-                        adjustments.append((header, ""))
+                    record_join(header, "")
                 extra.extend(rows)
-                A.text = "\n".join(left_lines + extra)
-                right_blocks.pop(0)
+                B.text = "\n".join(left_lines + extra)
+                left_blocks.pop()
                 report["pages_joined"].append(
                     {"from": left_page.number, "to": right_page.number, "kind": "table"}
                 )
@@ -1206,6 +1269,29 @@ def _render_note(note):
     return "\n".join(lines)
 
 
+def _find_indented_paragraphs(pages, margins, report):
+    for page in pages:
+        margin = margins[(page.number - 1) % 2]
+        for block in page.blocks:
+            if block.kind != "paragraph":
+                continue
+            plain = markdown_to_text(block.text).strip()
+            if not plain:
+                continue
+            block_lines = find_block(page.lines, plain)
+            if len(block_lines) < 2:
+                continue
+            offset = block_offset(page.lines, plain, margin)
+            if offset is not None and offset > 8:
+                report["indented_paragraphs"].append(
+                    {
+                        "page": page.number,
+                        "offset": round(offset, 1),
+                        "preview": block.text[:160],
+                    }
+                )
+
+
 def _new_report():
     return {
         "removed_pages": [],
@@ -1221,6 +1307,9 @@ def _new_report():
         "extended_callouts": [],
         "pages_joined": [],
         "previous_without_note": [],
+        "callout_pages": [],
+        "note_pairs": [],
+        "indented_paragraphs": [],
         "words": {},
     }
 
@@ -1281,6 +1370,14 @@ def assemble_pages(
     apply_style(kept_pages, notes, raw_pages, report)
     if margins is None:
         margins = _margins_for(lines_by_page, kept_pages)
+    report["callout_pages"] = sorted(
+        {
+            page.number
+            for page in kept_pages
+            if any(block.kind == "callout" for block in page.blocks)
+        }
+    )
+    _find_indented_paragraphs(kept_pages, margins, report)
     document_blocks = join_pages(
         kept_pages, lines_by_page, counts, margins, report, adjustments
     )

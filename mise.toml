@@ -111,6 +111,11 @@ description = "Convert a PDF book to Markdown, with one vision model call per pa
 raw_args = true
 run = "fnox exec --only OPENAI_API_KEY -- uv run --locked --script scripts/page_convert.py run"
 
+[tasks.page-assemble]
+description = "Assemble already transcribed pages of a book without page model calls"
+raw_args = true
+run = "uv run --locked --script scripts/page_convert.py assemble"
+
 [tasks.page-test]
 description = "Run the tests of the page assembly"
 run = "uv run --locked --script scripts/page_convert.py test"

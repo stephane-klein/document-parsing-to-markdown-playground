@@ -195,6 +195,150 @@ def _write_summary(review_dir, list_path, list_name, records, missing):
     _write_text(review_dir / "00-summary.md", "\n".join(lines))
 
 
+def _book_page_reasons(records, report):
+    reasons = {}
+    for item in report.get("removed_pages") or []:
+        reasons.setdefault(int(item["page"]), set()).add("removed")
+    for page_number, result in records.items():
+        if result.get("suspects"):
+            reasons.setdefault(int(page_number), set()).add("suspect")
+        if result.get("structure"):
+            reasons.setdefault(int(page_number), set()).add("structure")
+    for page_number in report.get("full_page_figures") or []:
+        reasons.setdefault(int(page_number), set()).add("full-figure")
+    return reasons
+
+
+def _book_page_markdown(book_title, page_number, reasons, result, image_link, markdown):
+    kind = result.get("kind", "") if result else ""
+    lines = [
+        f"# Review: {book_title}, page {page_number}",
+        "",
+        f"- Book: {book_title}",
+        f"- Page: {page_number}",
+        f"- Reasons: {', '.join(sorted(reasons))}",
+        f"- Model kind: `{kind}`",
+        "",
+        "## Why this page is in review",
+        "",
+        "\n".join(f"- {reason}" for reason in sorted(reasons)),
+    ]
+    suspects = result.get("suspects") or [] if result else []
+    if suspects:
+        lines += ["", "## Suspect words", "", _suspect_lines(suspects)]
+    structure = result.get("structure") or [] if result else []
+    if structure:
+        lines += [
+            "",
+            "## Structure problems",
+            "",
+            "\n".join(f"- {problem}" for problem in structure),
+        ]
+    lines += [
+        "",
+        f"## Page image ({PAGE_DPI} dpi)",
+        "",
+        f"![Page {page_number}]({image_link})",
+        "",
+        "## Model Markdown",
+        "",
+        markdown,
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_book_review(
+    pdf,
+    records,
+    report,
+    output_dir,
+    *,
+    title=None,
+    step="s5",
+    log=None,
+):
+    """Write review pages for a converted book, with a step prefix.
+
+    records maps page numbers to the page JSON objects.
+    """
+    output_dir = Path(output_dir)
+    review_dir = output_dir / "review"
+    images_dir = review_dir / "images"
+    review_dir.mkdir(parents=True, exist_ok=True)
+    images_dir.mkdir(parents=True, exist_ok=True)
+    for old in review_dir.glob(f"{step}-*.md"):
+        old.unlink()
+    for old in images_dir.glob(f"{step}-*"):
+        old.unlink()
+    book_title = title or output_dir.name
+    slug = _slug(book_title)
+    reasons_by_page = _book_page_reasons(records, report)
+    ordered_pages = sorted(reasons_by_page)
+    records_written = []
+    for index, page_number in enumerate(ordered_pages, start=1):
+        reasons = reasons_by_page[page_number]
+        result = records.get(page_number)
+        reason_part = "-".join(sorted(reasons))
+        stem = f"{step}-{index:02d}-{slug}-{page_number:04d}-{reason_part}"
+        filename = f"{stem}.md"
+        image_name = f"{stem}-page.png"
+        page_image_link = f"images/{image_name}"
+        page = pdf[page_number - 1]
+        try:
+            page_image = cut_figure(page, None, dpi=PAGE_DPI)
+            _save_image(page_image, images_dir / image_name)
+            markdown = (result.get("markdown") or "") if result else ""
+            markdown = _replace_figures(page, markdown, images_dir, stem)
+            markdown = escape_dollars(with_table_header(markdown))
+        finally:
+            page.close()
+        content = _book_page_markdown(
+            book_title, page_number, reasons, result, page_image_link, markdown
+        )
+        _write_text(review_dir / filename, content)
+        records_written.append(
+            {
+                "index": index,
+                "page": page_number,
+                "reasons": sorted(reasons),
+                "filename": filename,
+                "kind": result.get("kind", "") if result else "",
+            }
+        )
+    summary = [
+        f"# Review summary — {book_title}",
+        "",
+        f"Pages in review: {len(records_written)}",
+        "",
+        "## Totals by reason",
+        "",
+        "| Reason | Pages |",
+        "|:-------|------:|",
+    ]
+    for reason in ("suspect", "structure", "removed", "full-figure"):
+        count = sum(1 for item in records_written if reason in item["reasons"])
+        summary.append(f"| {reason} | {count} |")
+    summary += [
+        "",
+        "## Pages",
+        "",
+        "| # | Page | Kind | Reasons | Review |",
+        "|--:|-----:|:-----|:--------|:-------|",
+    ]
+    for item in records_written:
+        link = f"[{item['filename']}]({item['filename']})"
+        summary.append(
+            f"| {item['index']} | {item['page']} | {item['kind']} | "
+            f"{', '.join(item['reasons'])} | {link} |"
+        )
+    summary.append("")
+    _write_text(review_dir / f"{step}-00-summary.md", "\n".join(summary))
+    if log is not None:
+        log(f"{len(records_written)} review pages in {review_dir}")
+    return review_dir
+
+
 def write_review(list_path, find_pdf, root, log=None):
     """Write one Markdown file per benchmark page, plus 00-summary.md.
 
