@@ -121,3 +121,37 @@ run = "fnox exec --only OPENAI_API_KEY -- uv run --locked --script scripts/page_
 [tasks.page-test]
 description = "Run the tests of the page assembly"
 run = "uv run --locked --script scripts/page_convert.py test"
+
+[tasks.js-install]
+description = "Install the packages of the JavaScript version"
+dir = "{{config_root}}/js"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.page-llm-js]
+description = "Convert a PDF book to Markdown, with the JavaScript version of page-llm"
+raw_args = true
+depends = ["js-install"]
+run = "fnox exec --only OPENAI_API_KEY -- node js/src/cli.js"
+
+[tasks.epub-js]
+description = "Convert an EPUB book to Markdown (--no-llm makes no model call)"
+raw_args = true
+depends = ["js-install"]
+run = "fnox exec --only OPENAI_API_KEY -- node js/src/cli.js"
+
+[tasks.js-test]
+description = "Run the tests of the JavaScript version, without any paid model call"
+depends = ["js-install"]
+dir = "{{config_root}}/js"
+run = "node --test"
+
+[tasks.js-compare]
+description = "Compare the JavaScript version with the Python version on the transcribed books, without any model call"
+depends = ["js-install"]
+run = "node js/scripts/compare-with-python.js"
+
+[tasks.js-check-format]
+description = "Read the results with the code of the indexer: mise run js-check-format <indexer directory>"
+raw_args = true
+depends = ["js-install"]
+run = "node js/scripts/check-format.js"
