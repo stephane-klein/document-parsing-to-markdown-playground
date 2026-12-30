@@ -1310,6 +1310,7 @@ def _new_report():
         "callout_pages": [],
         "note_pairs": [],
         "indented_paragraphs": [],
+        "headings": [],
         "words": {},
     }
 
@@ -1378,6 +1379,21 @@ def assemble_pages(
         }
     )
     _find_indented_paragraphs(kept_pages, margins, report)
+    source_headings = []
+    for page in kept_pages:
+        for block in page.blocks:
+            if block.kind != "heading":
+                continue
+            match = re.match(r"^(#{1,6})\s+(.*)$", block.text.strip())
+            if match:
+                source_headings.append(
+                    {
+                        "page": page.number,
+                        "level": len(match.group(1)),
+                        "text": match.group(2).strip(),
+                    }
+                )
+    report["headings"] = source_headings
     document_blocks = join_pages(
         kept_pages, lines_by_page, counts, margins, report, adjustments
     )

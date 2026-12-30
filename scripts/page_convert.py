@@ -29,6 +29,7 @@ from marker_llm_cleanup import cleanup_markdown
 from model_pricing import load_pricing
 from outline_structure import apply_outline_structure
 from page_assembly import assemble_pages
+import page_headings
 from page_client import (
     ENDPOINT,
     MAX_CENTS,
@@ -461,6 +462,9 @@ def _finish_book(
     *,
     transcription_summary=None,
     started_at=None,
+    model=None,
+    endpoint=None,
+    price=None,
 ):
     paths = _book_paths(pdf_path)
     paths["base"].mkdir(parents=True, exist_ok=True)
@@ -516,13 +520,55 @@ def _finish_book(
     candidate_markdown, outline_report = apply_outline_structure(markdown, pdf_path)
     outline_entries = int(outline_report.get("outline_entries") or 0)
     matched_count = int(outline_report.get("matched_count") or 0)
-    outline_kept = matched_count >= outline_entries / 2
+    outline_kept = outline_entries > 0 and matched_count >= outline_entries / 2
     if outline_kept:
         markdown = candidate_markdown
         markdown = _merge_chapter_headings(markdown, outline_report)
     else:
         markdown = _merge_chapter_headings(markdown, {})
     markdown, typography_changes = normalize_markdown_typography(markdown)
+    page_headings_report = {"applied": False, "reason": "outline kept"}
+    if not outline_kept:
+        existing_headings = (
+            existing.get("page_headings") if isinstance(existing, dict) else None
+        )
+        reused = False
+        if (
+            transcription_summary is None
+            and isinstance(existing_headings, dict)
+            and existing_headings.get("applied")
+            and existing_headings.get("levels")
+        ):
+            headings = page_headings.headings_from_markdown(markdown)
+            page_headings.attach_pages(
+                headings, assembly_report.get("headings") or []
+            )
+            stored_levels = {
+                int(key): value
+                for key, value in existing_headings["levels"].items()
+            }
+            if (
+                len(headings) == existing_headings.get("count")
+                and all(item["id"] in stored_levels for item in headings)
+            ):
+                markdown = page_headings.apply_levels(markdown, stored_levels)
+                page_headings_report = dict(existing_headings)
+                reused = True
+        if not reused:
+            kwargs = {}
+            if model:
+                kwargs["model"] = model
+            if endpoint:
+                kwargs["endpoint"] = endpoint
+            if price is not None:
+                kwargs["price"] = price
+            kwargs["session_name"] = Path(pdf_path).name
+            markdown, page_headings_report = page_headings.apply_to_markdown(
+                markdown,
+                page_headings.table_of_contents(records),
+                assembly_report.get("headings") or [],
+                **kwargs,
+            )
     note_links = _check_note_links(assembly_report.get("note_pairs") or [], prepared.links)
     suspect_pages = []
     structure_pages = []
@@ -541,6 +587,7 @@ def _finish_book(
         last_cost = float(transcription_summary.get("cost_usd") or 0.0)
         if last_cost > transcription_cost:
             transcription_cost = last_cost
+    headings_cost = float(page_headings_report.get("cost_usd") or 0.0)
     duration = (
         round(time.perf_counter() - started_at, 2) if started_at is not None else 0.0
     )
@@ -583,9 +630,13 @@ def _finish_book(
             "unmatched_bookmarks": outline_report.get("unmatched_bookmarks") or [],
             "book_title": outline_report.get("book_title"),
         },
+        "page_headings": page_headings_report,
         "transcription_cost_usd": round(transcription_cost, 6),
         "cleanup_cost_usd": round(cleanup_cost, 6),
-        "estimated_cost_usd": round(transcription_cost + cleanup_cost, 6),
+        "page_headings_cost_usd": round(headings_cost, 6),
+        "estimated_cost_usd": round(
+            transcription_cost + cleanup_cost + headings_cost, 6
+        ),
         "duration_seconds": duration,
     }
     _write_text_atomic(paths["markdown"], markdown)
@@ -599,11 +650,16 @@ def _finish_book(
         step="s5",
         log=lambda message: print(f"[page-review] {message}"),
     )
+    if outline_kept:
+        level_note = "kept"
+    elif page_headings_report.get("applied"):
+        level_note = "page_headings"
+    else:
+        level_note = "model levels"
     print(
         f"[page-llm] {Path(pdf_path).stem}: {len(records)} pages, "
         f"{report['pages']['kept']} kept, "
-        f"outline {matched_count}/{outline_entries}"
-        f" ({'kept' if outline_kept else 'model levels'}), "
+        f"outline {matched_count}/{outline_entries} ({level_note}), "
         f"cost ${report['estimated_cost_usd']:.4f} "
         f"({report['estimated_cost_usd'] * 100:.2f} cents), "
         f"{duration:.1f}s"
@@ -685,6 +741,9 @@ def run(args):
             records,
             transcription_summary=summary,
             started_at=started_at,
+            model=args.model,
+            endpoint=args.endpoint,
+            price=price,
         )
     finally:
         book.close()
