@@ -36,6 +36,11 @@ description = "Convert a PDF book to Markdown with Marker"
 raw_args = true
 run = "scripts/marker-convert.sh"
 
+[tasks.marker-llm]
+description = "Convert a PDF book to Markdown with Marker, LLM book cleanup and LLM quote resolution (--no-cache bypasses the response cache)"
+raw_args = true
+run = "MARKER_LLM_CLEANUP=1 MARKER_LLM_QUOTES=1 MARKER_LLM_TABLES=1 MARKER_OUTPUT_NAME=marker-llm fnox exec --only OPENAI_API_KEY -- scripts/marker-llm-convert.sh"
+
 [tasks.pricing-cache]
 description = "Download model price catalogs into .cache/pricing"
 run = "python scripts/model_pricing.py refresh --force"

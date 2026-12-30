@@ -6,6 +6,7 @@ blocks in the Indra path. SectionHeaderProcessor then fails on
 `for block in page.children`. Remove this wrapper when Marker fixes it.
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -126,11 +127,17 @@ def _use_improved_processors():
 
     from marker_footnotes import FootnoteCollectorProcessor
 
+    use_llm = os.environ.get("MARKER_LLM_QUOTES") == "1"
+    if use_llm:
+        from marker_llm_quotes import ContextualBlockquoteProcessor
+
     classes = [EmbeddedPictureProcessor, InlineFormattingProcessor]
     for cls in PdfConverter.default_processors:
         if cls is BlockquoteProcessor:
             classes.append(ImprovedBlockquoteProcessor)
             classes.append(EpigraphAttributionProcessor)
+            if use_llm:
+                classes.append(ContextualBlockquoteProcessor)
         elif cls is MarginaliaProcessor:
             classes.append(ContinuationAwareMarginaliaProcessor)
         elif cls is TableProcessor:
@@ -197,6 +204,31 @@ def _normalize_footnotes():
     normalized, report = normalize_footnotes(
         markdown, calls, list(COLLECTED_NOTES)
     )
+    if (
+        os.environ.get("MARKER_LLM_QUOTES") == "1"
+        and any(call.get("ocr_one") for call in calls)
+        and report.get("unmatched_notes")
+    ):
+        from marker_llm_footnotes import resolve_unmatched_notes
+
+        try:
+            normalized, report, llm_report = resolve_unmatched_notes(
+                normalized, report, input_path, output_dir
+            )
+            if llm_report is not None:
+                record_path = markdown_path.with_name(
+                    f"{stem}_llm_footnotes.json"
+                )
+                record_path.write_text(
+                    json.dumps(llm_report, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+        except Exception as error:
+            print(
+                f"[marker-llm] footnotes resolution skipped: {error}",
+                file=sys.stderr,
+                flush=True,
+            )
     markdown_path.write_text(normalized, encoding="utf-8")
     report_path = markdown_path.with_name(f"{stem}_footnotes.json")
     report_path.write_text(
@@ -244,6 +276,77 @@ def _normalize_markdown():
         file=sys.stderr,
         flush=True,
     )
+
+
+def _resolve_llm_tables():
+    if os.environ.get("MARKER_LLM_TABLES") != "1":
+        return
+
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    import json
+
+    from marker_llm_tables import resolve_table_fixes
+
+    input_path = sys.argv[1]
+    stem = Path(input_path).stem
+    markdown_path = Path(output_dir) / stem / f"{stem}.md"
+    if not markdown_path.exists():
+        return
+
+    try:
+        markdown = markdown_path.read_text(encoding="utf-8")
+        normalized, report = resolve_table_fixes(markdown, input_path)
+        if normalized != markdown:
+            markdown_path.write_text(normalized, encoding="utf-8")
+        if report is not None:
+            record_path = markdown_path.with_name(
+                f"{stem}_llm_tables.json"
+            )
+            record_path.write_text(
+                json.dumps(report, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            print(
+                "[marker-llm] tables: "
+                f"{len(report['fixes'])} cell(s) fixed",
+                file=sys.stderr,
+                flush=True,
+            )
+    except Exception as error:
+        print(
+            f"[marker-llm] tables resolution skipped: {error}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+
+def _cleanup_markdown():
+    if os.environ.get("MARKER_LLM_CLEANUP") != "1":
+        return
+
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    from marker_llm_cleanup import cleanup_markdown_file
+
+    input_path = sys.argv[1]
+    stem = Path(input_path).stem
+    markdown_path = Path(output_dir) / stem / f"{stem}.md"
+    if not markdown_path.exists():
+        return
+
+    try:
+        cleanup_markdown_file(markdown_path, input_path)
+    except Exception as error:
+        print(
+            f"[marker-llm] cleanup skipped: {error}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _restore_outline_hierarchy():
@@ -303,6 +406,21 @@ def _apply_typography():
     )
 
 
+def _write_llm_record():
+    if os.environ.get("MARKER_LLM_QUOTES") != "1":
+        return
+    output_dir = _arg_value("--output_dir")
+    if not output_dir or len(sys.argv) < 2:
+        return
+
+    from marker_llm_quotes import write_run_record
+
+    try:
+        write_run_record(output_dir, sys.argv[1])
+    except Exception as error:
+        print(f"marker-llm: could not write run record: {error}", file=sys.stderr)
+
+
 if __name__ == "__main__":
     from marker.schema.blocks.inlinemath import InlineMath
     from marker.schema.blocks.text import Text
@@ -326,5 +444,8 @@ if __name__ == "__main__":
         print("[marker] post-processing", file=sys.stderr, flush=True)
         _normalize_footnotes()
         _normalize_markdown()
+        _resolve_llm_tables()
+        _cleanup_markdown()
         _restore_outline_hierarchy()
         _apply_typography()
+        _write_llm_record()
