@@ -121,7 +121,7 @@ def main():
         subparser = subparsers.add_parser(command)
         subparser.add_argument(
             "--variant",
-            default="marker-llm",
+            default="page-llm",
             help="output variant under outputs/<book>/",
         )
         subparser.add_argument(
