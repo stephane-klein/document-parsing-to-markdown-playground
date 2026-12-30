@@ -8,6 +8,8 @@ BETTERLEAKS_CONFIG = "{{config_root}}/.betterleaks.toml"
 
 [tools]
 python = "3.12"
+node = "26.15.1"
+pnpm = "12.31.0"
 uv = "0.14.0"
 fnox = "1.54.0"
 pitchfork = "2.41.0"
