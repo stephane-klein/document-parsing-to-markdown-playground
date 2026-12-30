@@ -132,9 +132,10 @@ def validate_levels(levels, headings):
             return None, f"missing id {heading_id}"
         if isinstance(value, bool) or not isinstance(value, int):
             return None, f"invalid level for id {heading_id}: {value!r}"
-        if not 0 <= value <= 6:
+        if value < 0:
             return None, f"level out of range for id {heading_id}: {value}"
-        clean[heading_id] = value
+        # Markdown has six levels. A deeper heading gets the last one.
+        clean[heading_id] = min(value, 6)
     zero_count = sum(1 for value in clean.values() if value == 0)
     if headings and zero_count > len(headings) / 5:
         return None, f"too many level 0: {zero_count}/{len(headings)}"

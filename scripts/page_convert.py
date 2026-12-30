@@ -106,7 +106,7 @@ def test(args):
     import unittest
 
     suite = unittest.defaultTestLoader.discover(
-        str(ROOT / "tests"), pattern="test_page_assembly.py"
+        str(ROOT / "tests"), pattern="test_page_*.py"
     )
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() else 1
@@ -477,14 +477,6 @@ def _finish_book(
         }
         for page in sorted(records)
     ]
-    body_markdown, assembly_report = assemble_pages(
-        ordered_records,
-        raw_pages=prepared.raw_pages,
-        lines_by_page=prepared.lines,
-        margins=prepared.margins,
-        pdf=prepared.pdf,
-        images_dir=paths["images"],
-    )
     existing = None
     if transcription_summary is None and paths["report"].exists():
         try:
@@ -512,6 +504,16 @@ def _finish_book(
             "estimated_cost_usd": cleanup_cost,
         }
     title = metadata.get("title") or Path(pdf_path).stem
+    body_markdown, assembly_report = assemble_pages(
+        ordered_records,
+        raw_pages=prepared.raw_pages,
+        lines_by_page=prepared.lines,
+        margins=prepared.margins,
+        pdf=prepared.pdf,
+        images_dir=paths["images"],
+        title=title,
+        scanned=prepared.scanned,
+    )
     shifted_body = _shift_headings(body_markdown.rstrip()).strip()
     parts = [frontmatter, f"# {title}"]
     if shifted_body:
@@ -619,6 +621,9 @@ def _finish_book(
         "missing_separators": assembly_report["missing_separators"],
         "missing_offsets": assembly_report["missing_offsets"],
         "removed_notes_headings": assembly_report["removed_notes_headings"],
+        "repaired_notes": assembly_report["repaired_notes"],
+        "removed_running_titles": assembly_report["removed_running_titles"],
+        "marked_quotations": assembly_report["marked_quotations"],
         "words": assembly_report["words"],
         "typography_changes": typography_changes,
         "outline": {
@@ -758,6 +763,9 @@ def assemble(args):
     if not records:
         print(f"[page-llm] no page JSON files in {paths['pages']}", file=sys.stderr)
         return 1
+    pricing, price = _load_pricing_for_run(args)
+    if pricing is None:
+        return 1
     book = prepare_book(pdf_path)
     try:
         if len(records) != len(book.pdf):
@@ -767,7 +775,15 @@ def assemble(args):
                 file=sys.stderr,
             )
             return 1
-        _finish_book(pdf_path, book, records, started_at=started_at)
+        _finish_book(
+            pdf_path,
+            book,
+            records,
+            started_at=started_at,
+            model=args.model,
+            endpoint=args.endpoint,
+            price=price,
+        )
     finally:
         book.close()
     return 0
@@ -865,6 +881,16 @@ def main():
         help="Assemble existing page JSON files without page model calls",
     )
     assemble_parser.add_argument("pdf", help="Input PDF book in inputs/")
+    assemble_parser.add_argument(
+        "--model",
+        default=MODEL,
+        help=f"Model name (default: {MODEL})",
+    )
+    assemble_parser.add_argument(
+        "--endpoint",
+        default=ENDPOINT,
+        help=f"Chat completions endpoint (default: {ENDPOINT})",
+    )
     assemble_parser.set_defaults(func=assemble)
     args = parser.parse_args()
     result = args.func(args)

@@ -22,6 +22,7 @@ from page_join import (
     same_paragraph,
 )
 from page_notes import match_notes
+from page_repair import mark_quotations, remove_running_titles, repair_notes
 from page_style import (
     escape_dollars,
     heading_case,
@@ -644,7 +645,16 @@ def _scan_calls(pages, notes, report):
 
     call_pairs = [(item["page"], item["label"]) for item in occurrences]
     text_pairs = [(note.page, note.label) for note in notes]
-    pairs = match_notes(call_pairs, text_pairs) if call_pairs and text_pairs else {}
+    # A notes section can start at the bottom of the page before its first page.
+    section = {page.number for page in pages if page.kind == "notes"}
+    section |= {number - 1 for number in section}
+    pairs = match_notes(
+        call_pairs,
+        text_pairs,
+        section=section,
+        page_texts={page.number: render_blocks(page.blocks) for page in pages},
+        note_texts=[" ".join(note.paragraphs) for note in notes],
+    )
     text_to_call = {text_index: call_index for call_index, text_index in pairs.items()}
     new_number = 0
     replacements = {}
@@ -1267,6 +1277,7 @@ def _render_note(note):
     first = note.paragraphs[0] if note.paragraphs else ""
     lines = [f"[^{note.new_label}]: {first}".rstrip()]
     for paragraph in note.paragraphs[1:]:
+        lines.append("")
         lines.append(f"    {paragraph}")
     return "\n".join(lines)
 
@@ -1313,6 +1324,9 @@ def _new_report():
         "note_pairs": [],
         "indented_paragraphs": [],
         "headings": [],
+        "repaired_notes": [],
+        "removed_running_titles": [],
+        "marked_quotations": [],
         "words": {},
     }
 
@@ -1325,12 +1339,15 @@ def assemble_pages(
     margins=None,
     pdf=None,
     images_dir=None,
+    title=None,
+    scanned=False,
 ):
     """Assemble page records into Markdown and a report.
 
     records is a list of dictionaries with page, kind and markdown. raw_pages is
     the text layer of every page of the book. lines_by_page gives the printed
     lines of every page. pdf is needed only when a page contains a figure.
+    title is the title of the book. scanned tells that raw_pages comes from OCR.
     """
     ordered = sorted(records, key=lambda item: int(item["page"]))
     maximum = max((int(item["page"]) for item in ordered), default=0)
@@ -1367,12 +1384,15 @@ def assemble_pages(
     counts = book_words(raw_pages)
     for page in kept_pages:
         page.blocks = split_blocks(page.markdown, page.lines, counts, adjustments)
+    repair_notes(kept_pages, raw_pages, scanned, report, adjustments)
     notes, notes_by_page = _collect_notes(kept_pages, counts, report, adjustments)
+    if margins is None:
+        margins = _margins_for(lines_by_page, kept_pages)
+    remove_running_titles(kept_pages, title, scanned, report, adjustments)
+    mark_quotations(kept_pages, margins, report)
     _scan_calls(kept_pages, notes, report)
     _remove_notes_headings(kept_pages, notes_by_page, report, adjustments)
     apply_style(kept_pages, notes, raw_pages, report)
-    if margins is None:
-        margins = _margins_for(lines_by_page, kept_pages)
     report["callout_pages"] = sorted(
         {
             page.number

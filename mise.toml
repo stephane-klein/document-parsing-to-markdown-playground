@@ -112,9 +112,9 @@ raw_args = true
 run = "fnox exec --only OPENAI_API_KEY -- uv run --locked --script scripts/page_convert.py run"
 
 [tasks.page-assemble]
-description = "Assemble already transcribed pages of a book without page model calls"
+description = "Assemble already transcribed pages of a book. It can ask the model for the heading levels, in one call"
 raw_args = true
-run = "uv run --locked --script scripts/page_convert.py assemble"
+run = "fnox exec --only OPENAI_API_KEY -- uv run --locked --script scripts/page_convert.py assemble"
 
 [tasks.page-test]
 description = "Run the tests of the page assembly"
